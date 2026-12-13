@@ -1,4 +1,4 @@
----
+﻿---
 goal: Integração MGRNET x Protheus (Evog) — recepção de arquivos EDI via API e geração automática de Pedido de Venda (MATA410) a partir do layout 5.1
 version: 1.0
 date_created: 2026-12-12

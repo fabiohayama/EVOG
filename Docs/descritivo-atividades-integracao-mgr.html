@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Descritivo de Atividades e Entregáveis — Integração MGRNET x Protheus</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; color: #1f2933; line-height: 1.45; margin: 0; }
+  h1 { font-size: 19pt; margin: 0 0 4px 0; color: #12355b; }
+  h2 { font-size: 13pt; color: #12355b; border-bottom: 2px solid #12355b; padding-bottom: 3px; margin: 22px 0 10px 0; page-break-after: avoid; }
+  h3 { font-size: 11pt; color: #12355b; margin: 16px 0 6px 0; page-break-after: avoid; }
+  p { margin: 0 0 8px 0; }
+  .subtitle { font-size: 11.5pt; color: #52606d; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 12px 0; page-break-inside: auto; }
+  tr { page-break-inside: avoid; }
+  th, td { border: 1px solid #cbd2d9; padding: 5px 7px; vertical-align: top; text-align: left; }
+  th { background: #e4ebf3; color: #12355b; font-weight: 600; }
+  thead { display: table-header-group; }
+  .meta td:first-child { width: 32%; background: #f5f7fa; font-weight: 600; }
+  .id { width: 6%; white-space: nowrap; color: #52606d; }
+  .ativ { width: 26%; font-weight: 600; }
+  .esf { width: 10%; text-align: center; white-space: nowrap; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 8.5pt; font-weight: 600; }
+  .s { background: #e3f4e8; color: #1e6b37; }
+  .m { background: #fff3d6; color: #8a5a00; }
+  .a { background: #fde2e1; color: #9b1c1c; }
+  .fase { background: #12355b; color: #fff; font-weight: 600; }
+  .note { background: #f5f7fa; border-left: 4px solid #12355b; padding: 8px 10px; margin: 8px 0 12px 0; }
+  ul { margin: 0 0 8px 0; padding-left: 20px; }
+  li { margin-bottom: 3px; }
+  .small { font-size: 8.5pt; color: #52606d; }
+  .total { font-size: 12pt; font-weight: 700; color: #12355b; }
+  .break { page-break-before: always; }
+  tbody.grp { break-inside: avoid; page-break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<h1>Descritivo de Atividades e Entregáveis</h1>
+<div class="subtitle">Integração MGRNET (EDI) x Protheus — recepção da programação de entregas e geração automática de Pedidos de Venda</div>
+
+<table class="meta">
+  <tr><td>Cliente</td><td>Evog</td></tr>
+  <tr><td>Projeto</td><td>Integração MGRNET x Protheus</td></tr>
+  <tr><td>Estimativa total do projeto</td><td class="total">180 horas</td></tr>
+  <tr><td>Base</td><td>Documentação funcional v1.0 e plano de implementação v1.6 (15/12/2026)</td></tr>
+  <tr><td>Versão deste documento</td><td>1.0 — 15/12/2026</td></tr>
+</table>
+
+<h2>1. Objetivo do documento</h2>
+<p>Este documento descreve as atividades previstas para o desenvolvimento da integração entre a plataforma de EDI <b>MGRNET</b> e o ERP <b>Protheus</b> da Evog, e os artefatos entregues ao final do projeto. As 180 horas estimadas cobrem todo o ciclo: preparação, desenvolvimento, testes, homologação, implantação em produção e acompanhamento inicial, incluindo as interações com usuários da Evog e com analistas de terceiros para testes e resolução de problemas.</p>
+<p>As atividades não trazem horas individuais. Cada uma recebe uma classificação de esforço, conforme a tabela abaixo.</p>
+
+<table>
+  <thead><tr><th style="width:18%">Classificação</th><th>Critério</th></tr></thead>
+  <tr><td><span class="tag s">Simples</span></td><td>Atividade de baixa complexidade, com regra conhecida e pouca dependência de terceiros.</td></tr>
+  <tr><td><span class="tag m">Médio</span></td><td>Atividade de complexidade média: envolve mais de uma regra de negócio, integração com rotinas-padrão do Protheus ou validação com outras áreas.</td></tr>
+  <tr><td><span class="tag a">Alto</span></td><td>Atividade de maior complexidade: regras de negócio encadeadas, processamento entre empresas/filiais, tratamento de falhas ou dependência de testes com terceiros.</td></tr>
+</table>
+
+<h2>2. Resumo da solução</h2>
+<p>A integração funciona em duas etapas automáticas, executadas pelo Schedule do Protheus a cada 15 minutos na empresa/filial central (<b>01/01</b>):</p>
+<ul>
+  <li><b>Etapa 1 — Recepção dos arquivos:</b> consulta a MGRNET, baixa os arquivos novos, grava cada um na tabela de controle (ZZ0) e só então confirma à MGRNET o recebimento. Nenhum arquivo é marcado como lido sem estar gravado no Protheus.</li>
+  <li><b>Etapa 2 — Geração dos pedidos:</b> interpreta o layout 5.1 (Simplificado de Programação de Entregas) e, para a programação diária (<b>DELJIT</b>), inclui os Pedidos de Venda na empresa/filial produtora de cada cliente (<b>0101</b>, <b>0102</b> ou <b>0201</b>), com cliente, produto, preço, condição de pagamento e TES Inteligente vindos dos cadastros do Protheus.</li>
+  <li><b>Monitor:</b> tela para acompanhar os arquivos recebidos, ver os pedidos gerados, reprocessar arquivos com erro e importar arquivos manualmente em contingência.</li>
+</ul>
+
+<h2>3. Atividades</h2>
+
+<table>
+  <thead><tr><th class="id">Nº</th><th class="ativ">Atividade</th><th>Descrição</th><th class="esf">Esforço</th></tr></thead>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 1 — Levantamento, especificação e preparação</td></tr>
+  <tr><td class="id">1.1</td><td class="ativ">Levantamento e especificação funcional</td><td>Reuniões com a Evog para levantar o processo, análise do layout 5.1 e das APIs da MGRNET, definição das regras de negócio (cliente, produto, preço, TES, empresa produtora) e elaboração da documentação funcional e do plano de implementação.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">1.2</td><td class="ativ">Validação da API MGRNET</td><td>Com as credenciais fornecidas pela Evog, chamadas de teste às APIs de consulta, download e confirmação de leitura, para confirmar o formato real das respostas e do conteúdo dos arquivos. Inclui contato com o suporte da MGRNET em caso de divergência com a documentação.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">1.3</td><td class="ativ">Verificação do ambiente</td><td>Confirmação, com a TI da Evog, da saída HTTPS do servidor Protheus para a MGRNET e da configuração SSL; conferência de que os nomes de tabelas, campos e parâmetros da integração estão livres no dicionário de todas as empresas.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 2 — Dicionário de dados e configuração</td></tr>
+  <tr><td class="id">2.1</td><td class="ativ">Desenvolvimento do update de dicionário</td><td>Fonte de atualização (UPDMGR01) que cria as tabelas ZZ0 (arquivos recebidos) e ZZ1 (pedidos gerados), os campos novos em Clientes (SA1) e Pedidos de Venda (SC5), os índices, os parâmetros e os helps, nas empresas 01 e 02.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">2.2</td><td class="ativ">Aplicação do update e configuração da homologação</td><td>Execução do update no ambiente de homologação, conferência das estruturas criadas e preenchimento dos parâmetros de acesso à MGRNET e do tipo de operação da TES Inteligente por filial.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 3 — Componentes de base</td></tr>
+  <tr><td class="id">3.1</td><td class="ativ">Comunicação com a API MGRNET</td><td>Componente de chamada às APIs GetFileInfo, GetFile e SetDocRead, com novas tentativas em falha de comunicação, tratamento de respostas fora do padrão e proteção das credenciais (nunca registradas em log).</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">3.2</td><td class="ativ">Gravação das tabelas de controle</td><td>Componente de inclusão e atualização das tabelas ZZ0 e ZZ1: inclusão do arquivo, status, tipo do arquivo, histórico de mensagens e registro dos pedidos gerados.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+  <tr><td class="id">3.3</td><td class="ativ">Leitor do layout 5.1</td><td>Interpretação e validação das linhas do layout 5.1 (tipo de release, cliente, pedido, item do cliente, data e quantidade de entrega), com mensagens claras para arquivos fora do layout.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 4 — Etapa 1: recepção dos arquivos</td></tr>
+  <tr><td class="id">4.1</td><td class="ativ">Rotina de recepção dos arquivos</td><td>Rotina executada por Schedule/Job: consulta dos arquivos disponíveis, download, gravação confirmada na ZZ0 e confirmação de leitura na MGRNET. Inclui recuperação do caso "arquivo gravado mas não confirmado", trava contra execuções simultâneas e log de exceções.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 5 — Etapa 2: geração dos Pedidos de Venda</td></tr>
+  <tr><td class="id">5.1</td><td class="ativ">Processamento dos arquivos recebidos</td><td>Leitura dos arquivos pendentes, filtros por regra (só DELJIT gera pedido; linhas sem quantidade são ignoradas), agrupamento por cliente + pedido do cliente, controle contra duplicidade e definição do status final do arquivo (Integrado, Erro ou Desconsiderado).</td><td class="esf"><span class="tag a">Alto</span></td></tr>
+  <tr><td class="id">5.2</td><td class="ativ">Roteamento para a empresa/filial produtora</td><td>Localização do cliente pelo código EDI na empresa central e abertura de um processo na empresa/filial produtora informada no cadastro do cliente, com retorno do resultado para a empresa central.</td><td class="esf"><span class="tag a">Alto</span></td></tr>
+  <tr><td class="id">5.3</td><td class="ativ">Geração do Pedido de Venda</td><td>Na empresa produtora: validação do cliente, verificação de pedido já existente, localização do produto pela amarração Produto x Cliente, preço pela tabela do cliente, TES pela TES Inteligente e inclusão do pedido pela rotina-padrão (MATA410), sem liberação. Todas as inconsistências do grupo são acumuladas numa única mensagem.</td><td class="esf"><span class="tag a">Alto</span></td></tr>
+  <tr><td class="id">5.4</td><td class="ativ">Tratamento de erros e rastreabilidade</td><td>Registro das mensagens de processamento com data e hora no arquivo, log de exceções no servidor e gravação, no pedido, do arquivo de origem e do pedido do cliente.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">5.5</td><td class="ativ">Ponto de entrada na cópia de pedido</td><td>Ponto de entrada MT410CPY que limpa os campos de origem EDI quando um pedido gerado pela integração é copiado na MATA410.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 6 — Monitor da integração</td></tr>
+  <tr><td class="id">6.1</td><td class="ativ">Monitor de acompanhamento</td><td>Tela no SIGAFAT com a lista de arquivos recebidos, legenda por status (Pendente, Integrado, Erro, Desconsiderado) e visualização do arquivo, do histórico de processamento e dos pedidos gerados.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">6.2</td><td class="ativ">Reprocessamento de arquivos com erro</td><td>Opção do monitor para reprocessar um arquivo com erro após a correção do cadastro, gerando só os pedidos que faltavam.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+  <tr><td class="id">6.3</td><td class="ativ">Importação manual de arquivo</td><td>Opção do monitor para importar um arquivo .txt no layout 5.1, para contingência e testes.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+
+  </tbody><tbody class="grp"><tr><td colspan="4" class="fase">Fase 7 — Testes, homologação, implantação e acompanhamento</td></tr>
+  <tr><td class="id">7.1</td><td class="ativ">Testes integrados da equipe de desenvolvimento</td><td>Execução do roteiro de testes (recepção, filtros, agrupamento, geração nas três empresas/filiais, erros de cadastro, reprocessamento, falhas de comunicação, segurança das credenciais), com registro de evidências.</td><td class="esf"><span class="tag a">Alto</span></td></tr>
+  <tr><td class="id">7.2</td><td class="ativ">Homologação com os usuários da Evog</td><td>Apresentação da solução, apoio aos usuários (EDI, cadastro, comercial e fiscal) na execução dos cenários de homologação com dados reais, esclarecimento de dúvidas e registro do aceite.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">7.3</td><td class="ativ">Interação com analistas de terceiros</td><td>Reuniões e testes conjuntos com o suporte da MGRNET (formato dos arquivos, credenciais, envio só de DELJIT), com a TI/infraestrutura da Evog (acesso HTTPS, Schedule, servidor) e com a consultoria de implantação do ERP e a área fiscal (compartilhamento de tabelas, regras de TES Inteligente, campos obrigatórios do pedido).</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">7.4</td><td class="ativ">Análise e correção de problemas</td><td>Investigação e correção dos problemas encontrados nos testes e na homologação, inclusive os que dependem de outros sistemas ou de cadastros, com reteste dos cenários afetados.</td><td class="esf"><span class="tag a">Alto</span></td></tr>
+  <tr><td class="id">7.5</td><td class="ativ">Implantação em produção</td><td>Aplicação do patch com os fontes, execução do update nas empresas 01 e 02, configuração dos parâmetros de produção, inclusão do monitor no menu e ativação dos agendamentos.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">7.6</td><td class="ativ">Acompanhamento pós-implantação</td><td>Acompanhamento das primeiras execuções em produção, apoio aos usuários no tratamento dos primeiros erros de cadastro e ajustes pontuais.</td><td class="esf"><span class="tag m">Médio</span></td></tr>
+  <tr><td class="id">7.7</td><td class="ativ">Documentação final e repasse</td><td>Atualização da documentação com o que foi implantado, manual do usuário do monitor e repasse técnico à equipe da Evog.</td><td class="esf"><span class="tag s">Simples</span></td></tr>
+</table>
+
+<h3>Distribuição das atividades por esforço</h3>
+<table style="width:60%">
+  <thead><tr><th>Classificação</th><th style="text-align:center">Quantidade de atividades</th></tr></thead>
+  <tr><td><span class="tag s">Simples</span></td><td style="text-align:center">7</td></tr>
+  <tr><td><span class="tag m">Médio</span></td><td style="text-align:center">12</td></tr>
+  <tr><td><span class="tag a">Alto</span></td><td style="text-align:center">5</td></tr>
+  <tr><th>Total</th><th style="text-align:center">24</th></tr>
+</table>
+
+<h2 class="break">4. Interações com usuários e terceiros</h2>
+<p>A estimativa de 180 horas considera as interações abaixo, necessárias para testar a solução com dados reais e resolver problemas que envolvem outros sistemas ou áreas.</p>
+<table>
+  <thead><tr><th style="width:24%">Com quem</th><th>Finalidade</th><th style="width:24%">Quando</th></tr></thead>
+  <tr><td><b>Usuário responsável pelo EDI (Evog)</b></td><td>Validação do fluxo, testes do monitor, reprocessamento e importação manual; aceite da homologação.</td><td>Homologação e pós-implantação</td></tr>
+  <tr><td><b>Cadastro / comercial (Evog)</b></td><td>Preparação e conferência de clientes (código EDI e empresa produtora), amarrações Produto x Cliente e tabelas de preço; conferência dos pedidos gerados.</td><td>Antes da homologação e durante os testes</td></tr>
+  <tr><td><b>Fiscal (Evog)</b></td><td>Definição do tipo de operação e das regras de TES Inteligente por filial; conferência da TES nos pedidos gerados.</td><td>Antes da homologação e durante os testes</td></tr>
+  <tr><td><b>Suporte da MGRNET</b></td><td>Credenciais e identificação da Evog na API, formato real das respostas e dos arquivos, envio de arquivos de teste, possibilidade de a conta receber só DELJIT, análise de falhas de comunicação.</td><td>Preparação, testes e implantação</td></tr>
+  <tr><td><b>TI / infraestrutura (Evog)</b></td><td>Liberação de saída HTTPS para a MGRNET, configuração SSL, diretórios no servidor, Schedule do Protheus e aplicação de patch.</td><td>Preparação e implantação</td></tr>
+  <tr><td><b>Consultoria de implantação do ERP</b></td><td>Compartilhamento das tabelas entre empresas/filiais, campos obrigatórios e inicializadores do Pedido de Venda, eventuais pontos de entrada já existentes na MATA410.</td><td>Preparação e homologação</td></tr>
+</table>
+
+<div class="note">Atrasos de terceiros em fornecer credenciais, acessos, arquivos de teste ou cadastros podem alterar o cronograma. Interações além do previsto, como mudança de regra de negócio ou de layout depois da aprovação da especificação, serão tratadas como mudança de escopo.</div>
+
+<h2>5. Artefatos entregues</h2>
+<table>
+  <thead><tr><th class="id">Nº</th><th style="width:30%">Artefato</th><th>Descrição</th></tr></thead>
+  <tr><td colspan="3" class="fase">Fontes e objetos do Protheus</td></tr>
+  <tr><td class="id">E1</td><td><b>Update de dicionário (UPDMGR01)</b></td><td>Cria as tabelas ZZ0 e ZZ1, os campos em SA1 e SC5, os índices, os parâmetros e os helps da integração.</td></tr>
+  <tr><td class="id">E2</td><td><b>Fontes da integração (TLPP)</b></td><td>Comunicação com a API MGRNET, gravação das tabelas de controle, leitor do layout 5.1, Etapa 1 (recepção), Etapa 2 (processamento), geração do Pedido de Venda e monitor.</td></tr>
+  <tr><td class="id">E3</td><td><b>Ponto de entrada MT410CPY</b></td><td>Limpa os campos de origem EDI na cópia de pedido.</td></tr>
+  <tr><td class="id">E4</td><td><b>Patch de produção</b></td><td>Pacote compilado com todos os fontes, para aplicação no ambiente de produção.</td></tr>
+  <tr><td class="id">E5</td><td><b>Agendamentos configurados</b></td><td>Etapas 1 e 2 cadastradas no Schedule (ou como job no servidor), a cada 15 minutos, na empresa/filial 01/01.</td></tr>
+  <tr><td class="id">E6</td><td><b>Monitor no menu</b></td><td>Monitor da Integração MGR incluído no menu do SIGAFAT do grupo de usuários do EDI.</td></tr>
+  <tr><td colspan="3" class="fase">Documentação</td></tr>
+  <tr><td class="id">E7</td><td><b>Documentação funcional</b></td><td>Descrição do processo, premissas, regras de preenchimento do pedido, status, mensagens de erro, tabelas, campos, parâmetros e menus.</td></tr>
+  <tr><td class="id">E8</td><td><b>Plano de implementação (documentação técnica)</b></td><td>Requisitos, contrato da API, dicionário, mapeamento do layout, tarefas, riscos e histórico das decisões, atualizado com o que foi implantado.</td></tr>
+  <tr><td class="id">E9</td><td><b>Diagrama do fluxo da integração</b></td><td>Fluxo geral da recepção dos arquivos e da geração dos pedidos.</td></tr>
+  <tr><td class="id">E10</td><td><b>Roteiro de testes e evidências</b></td><td>Cenários de teste executados, com resultado esperado, resultado obtido e evidências (telas e logs).</td></tr>
+  <tr><td class="id">E11</td><td><b>Manual do usuário do monitor</b></td><td>Rotina diária de acompanhamento, tratamento das mensagens de erro, reprocessamento e importação manual.</td></tr>
+  <tr><td class="id">E12</td><td><b>Checklist de implantação</b></td><td>Lista de conferência de cadastros, parâmetros, regras fiscais, servidor e agendamentos para entrar em produção.</td></tr>
+  <tr><td class="id">E13</td><td><b>Termo de aceite da homologação</b></td><td>Registro dos cenários homologados pela Evog e do aceite para a entrada em produção.</td></tr>
+</table>
+
+<h2>6. Escopo, premissas e responsabilidades</h2>
+<h3>Fora do escopo</h3>
+<ul>
+  <li>Envio de arquivos para a MGRNET (aviso de embarque, ASN/DESADV).</li>
+  <li>Layouts 5.2, 5.3, 5.4 e 5.5.</li>
+  <li>Geração de pedido a partir da programação mensal (DELFOR) ou de atraso.</li>
+  <li>Alteração, consolidação ou eliminação de pedidos gerados por arquivos anteriores.</li>
+  <li>Liberação automática do pedido e aviso de erro por e-mail.</li>
+  <li>Cadastro de clientes, produtos, amarrações, tabelas de preço e regras de TES Inteligente (responsabilidade da Evog).</li>
+</ul>
+
+<h3>Premissas</h3>
+<ul>
+  <li>As regras de negócio são as da documentação funcional v1.0, aprovada pela Evog. Mudanças depois da aprovação serão avaliadas como mudança de escopo.</li>
+  <li>A Evog disponibiliza um ambiente de homologação do Protheus com cópia da base, acesso remoto e permissão para compilar e executar o update de dicionário.</li>
+  <li>Os cadastros corretamente preenchidos são requisito da integração: a solução não usa valores reserva.</li>
+</ul>
+
+<h3>Responsabilidades da Evog</h3>
+<ul>
+  <li>Fornecer usuário, senha e identificação da conta na MGRNET e intermediar o contato com o suporte da MGRNET.</li>
+  <li>Garantir a saída HTTPS do servidor para a MGRNET e a disponibilidade do Schedule do Protheus.</li>
+  <li>Preparar os cadastros e as regras fiscais nas empresas/filiais produtoras.</li>
+  <li>Disponibilizar os usuários-chave para a homologação e formalizar o aceite.</li>
+</ul>
+
+<p class="small" style="margin-top:24px">Documento baseado na documentação funcional da integração (v1.0) e no plano de implementação (v1.6), de 15/12/2026.</p>
+
+</body>
+</html>

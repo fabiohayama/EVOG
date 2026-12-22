@@ -2,9 +2,9 @@
 
 **Cliente:** Evog
 **Processo:** Recepção da programação de entregas (EDI) e geração e alteração automática de Pedidos de Venda
-**Versão do documento:** 1.12 — 22/12/2026
-**Base:** plano de implementação `Docs/feature-integracao-mgr-1.md`, versão 1.18
-**Situação:** especificação revisada com as respostas de 22/12/2026 (confirmadas a "OP nova", as regras da OP em aberto e a ordem no PCP; aceita a PEND-038: os arquivos com informação ao PCP ficam marcados no monitor, com a coluna **Inf. PCP** e o filtro **Informação ao PCP**, até o PCP escolher a nova opção **Informação tratada**; confirmadas as regras de OP com mais de uma OP no item e de perda e as da entrega faturada; definido o parâmetro `MV_ALTPED` = `S`, com que a entrega faturada por completo que volta com quantidade maior é alterada; definida a entrega com quantidade zero como cancelamento, informado no monitor com o pedido, a OP e a quantidade produzida, com as regras confirmadas — seção 6.11; aceita a opção **Desfazer informação tratada**; mantida a regra da entrega que deixa de vir no arquivo), aguardando aprovação do cliente e a resposta das pendências da seção 18. Os objetos descritos aqui ainda não foram desenvolvidos.
+**Versão do documento:** 1.13 — 22/12/2026
+**Base:** plano de implementação `Docs/feature-integracao-mgr-1.md`, versão 1.19
+**Situação:** especificação revisada com as respostas de 22/12/2026 (confirmadas a "OP nova", as regras da OP em aberto e a ordem no PCP; aceita a PEND-038: os arquivos com informação ao PCP ficam marcados no monitor, com a coluna **Inf. PCP** e o filtro **Informação ao PCP**, até o PCP escolher a nova opção **Informação tratada**; confirmadas as regras de OP com mais de uma OP no item e de perda e as da entrega faturada; definido o parâmetro `MV_ALTPED` = `S`, com que a entrega faturada por completo que volta com quantidade maior é alterada; definida a entrega com quantidade zero como cancelamento, informado no monitor com o pedido, a OP e a quantidade produzida, com as regras confirmadas — seção 6.11; aceita a opção **Desfazer informação tratada**, com as regras confirmadas; mantida a regra da entrega que deixa de vir no arquivo), aguardando aprovação do cliente. Não há definição de negócio pendente; as ações da Evog estão na seção 18. Os objetos descritos aqui ainda não foram desenvolvidos.
 
 ---
 
@@ -1403,14 +1403,7 @@ Os cenários completos (TEST-001 a TEST-059) estão na seção 6 do plano de imp
 
 - **PEND-030** — Entrega cancelada pela montadora que só deixa de vir no arquivo: mantida a regra. A integração não identifica nem cancela essas entregas, e a Evog elimina o pedido da entrega cancelada pelo processo normal (seções 6.11 e 16). A decisão não depende mais da confirmação da MGR sobre o layout 5.1.
 
-**Para confirmar** (regras adotadas nesta versão para a opção Desfazer informação tratada; não impedem o desenvolvimento). Nos exemplos, o PCP marcou por engano a informação do `PED26415.TXT` como tratada antes de abrir a OP nova de 200 peças:
-
-| Situação | Exemplo | Regra adotada |
-|---|---|---|
-| Como saber quais arquivos já foram tratados | Na lista sem filtro, o `PED26415.TXT` depois da opção Informação tratada | A coluna Inf. PCP mostra **Tratada**, e não fica mais em branco. O filtro **Informação ao PCP** continua só com os arquivos com **Sim** |
-| Quem pode desfazer e quando | A Ana, do PCP, ou o usuário do EDI percebe o engano dois dias depois | Os mesmos usuários da Informação tratada (todos os usuários do monitor), a qualquer momento e em qualquer status, só nos arquivos com **Tratada**. O arquivo volta para **Sim** e para o filtro, o status não muda, e o Resultado registra quem desfez, com data e hora. O arquivo pode ser tratado e desfeito de novo quantas vezes for preciso |
-
-**Decisão esperada:** confirmar as duas regras ou indicar outra, por exemplo, deixar o desfazer só para o grupo do PCP ou só para quem marcou a informação como tratada.
+- **Regras do Desfazer informação tratada** — confirmadas: o arquivo tratado mostra **Tratada** na coluna Inf. PCP, e o filtro **Informação ao PCP** continua só com os arquivos com **Sim**; o desfazer fica disponível para todos os usuários do monitor (grupo do EDI e grupo do PCP), a qualquer momento e em qualquer status, só nos arquivos com **Tratada**; o arquivo volta para **Sim** e para o filtro, o status não muda, e o Resultado registra quem desfez, com data e hora. No exemplo, o `PED26415.TXT`, marcado como tratado por engano antes de abrir a OP nova de 200 peças, volta ao filtro, e o PCP o marca como tratado de novo depois de abrir a OP (seção 6.8, Tela 6).
 
 **Ações da Evog** (PEND-010, em aberto), previstas depois da aprovação desta documentação:
 
@@ -1423,7 +1416,7 @@ A consulta à MGRNET sobre receber só DELJIT deixou de ser necessária: o DELFO
 
 ## 19. Principais decisões registradas
 
-O histórico completo (DEF-001 a DEF-059) está no plano de implementação, seção "Revisões".
+O histórico completo (DEF-001 a DEF-060) está no plano de implementação, seção "Revisões".
 
 | Tema | Decisão | Ref. |
 |---|---|---|
@@ -1448,7 +1441,7 @@ O histórico completo (DEF-001 a DEF-059) está no plano de implementação, se�
 | Reprocessar arquivo antigo | Aviso antes da confirmação quando já há arquivo mais recente do mesmo remetente integrado; o usuário decide | DEF-047 |
 | Entregas que não são alteradas como as demais | Dois pedidos para a mesma entrega: erro e ajuste manual; entrega faturada: a quantidade do arquivo é o total da entrega, menos que o faturado dá erro, e a entrega faturada por completo volta a ter saldo (`MV_ALTPED` = `S`); resíduo eliminado: pedido novo | DEF-048, DEF-055 |
 | Cadastros | Cadastros corretos são requisito; demais campos do pedido seguem o cadastro | DEF-030, DEF-035 |
-| Monitor | Protótipo de tela em texto, com campos, operações e status (seção 6.8), para a próxima revisão da MIT044; coluna **Inf. PCP** e filtro pronto **Informação ao PCP** para os arquivos com informação ao PCP, até o PCP escolher **Informação tratada**, que pode ser desfeita (**Desfazer informação tratada**) | DEF-040, DEF-053, DEF-054, DEF-058 |
+| Monitor | Protótipo de tela em texto, com campos, operações e status (seção 6.8), para a próxima revisão da MIT044; coluna **Inf. PCP** e filtro pronto **Informação ao PCP** para os arquivos com informação ao PCP, até o PCP escolher **Informação tratada**, que pode ser desfeita (**Desfazer informação tratada**); o arquivo tratado mostra **Tratada** na coluna Inf. PCP | DEF-040, DEF-053, DEF-054, DEF-058, DEF-060 |
 | Histórico de alterações | Opção em Outras Ações da MATA410, com `FWBrowse` e a tabela ZZ5; protótipo de tela na seção 6.10, para a próxima revisão da MIT044. Inclui as alterações manuais de quantidade, com o nome do usuário | DEF-042, DEF-046 |
 
 ## 20. Glossário
@@ -1484,7 +1477,7 @@ O histórico completo (DEF-001 a DEF-059) está no plano de implementação, se�
 
 ## 21. Referências
 
-- `Docs/feature-integracao-mgr-1.md` — plano de implementação (v1.18), com requisitos, tarefas, testes e histórico de decisões.
+- `Docs/feature-integracao-mgr-1.md` — plano de implementação (v1.19), com requisitos, tarefas, testes e histórico de decisões.
 - `Docs/MGRNET_APIs_Recepcao_Envio_de_Arquivos_v01.pdf` — contrato das APIs da MGRNET.
 - `Docs/Layouts_Completo_Jun2026v1.pdf` — layouts da MGRNET (seção 5.1).
 - `Docs/Layouts_Jan2024v1 - 5.3 - Planilha - Detalhamento - DELJIT^MDELFOR LIQ.xlsx` — detalhamento do layout 5.3 enviado pela MGR, com a orientação sobre cancelamento de entregas (aba "Estrutura - Detalhes"; PEND-030, respondida em 22/12/2026).
@@ -1509,3 +1502,4 @@ O histórico completo (DEF-001 a DEF-059) está no plano de implementação, se�
 | 1.10 | 22/12/2026 | Resposta da PEND-031 (DEF-056): a entrega com quantidade zero é o cancelamento da entrega; a integração não altera o pedido e informa no monitor o pedido, a OP vinculada e a quantidade produzida, marcando o arquivo na coluna Inf. PCP; sem pedido, ignora a linha e registra uma observação (nova seção 6.11 e premissa P-18). O arquivo só com entregas zeradas, como o `GM PED.txt`, fica **Integrado**, e o **Desconsiderado** fica só para o atraso. Protótipo da seção 6.8 com o `GM PED.txt` integrado, um segundo arquivo no filtro Informação ao PCP e os exemplos de entrega cancelada na pasta Resultado. Atualizadas as seções 1 a 4, 6.2, 6.4 a 6.6, 7, 9.1, 16, 17, 19 e 20. Novas regras a confirmar na seção 18. Base: plano v1.16 |
 | 1.11 | 22/12/2026 | Confirmadas em 22/12/2026 as seis regras da entrega cancelada (DEF-057): a integração só informa, sem ação calculada; só a entrega com pedido com saldo marca o arquivo; o arquivo só com entregas zeradas fica **Integrado**; a falta de amarração Produto x Cliente é erro do grupo; a informação se repete enquanto o pedido tiver saldo. Atualizadas as seções 6.11, 18 (regras passadas para as respondidas) e 19. Base: plano v1.17 |
 | 1.12 | 22/12/2026 | Respostas de 22/12/2026: confirmado que todos os usuários do monitor podem usar a opção **Informação tratada**, e aceita uma opção para desfazer (DEF-058): nova opção **Desfazer informação tratada**, e a coluna Inf. PCP passa a mostrar **Tratada** no arquivo tratado. Mantida a regra da entrega que deixa de vir no arquivo: a integração não a trata, e a Evog elimina o pedido pelo processo normal (PEND-030, DEF-059). Protótipo da seção 6.8 com a lista mostrando Tratada e a nova Tela 6. Atualizadas as seções 3, 6.5, 6.11, 7, 9.1, 11 e 16 a 21. Novas regras a confirmar na seção 18. Base: plano v1.18 |
+| 1.13 | 22/12/2026 | Confirmadas em 22/12/2026 as duas regras do **Desfazer informação tratada** (DEF-060): o arquivo tratado mostra **Tratada** na coluna Inf. PCP, e o filtro continua só com os arquivos com Sim; o desfazer fica com todos os usuários do monitor, a qualquer momento e em qualquer status, e o Resultado registra quem desfez. Sem definição de negócio pendente; continuam as ações da Evog (seção 18). Atualizadas as seções 18 e 19. Base: plano v1.19 |

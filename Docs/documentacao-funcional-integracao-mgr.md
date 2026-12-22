@@ -2,9 +2,9 @@
 
 **Cliente:** Evog
 **Processo:** Recepção da programação de entregas (EDI) e geração e alteração automática de Pedidos de Venda
-**Versão do documento:** 1.4 — 20/12/2026
-**Base:** plano de implementação `Docs/feature-integracao-mgr-1.md`, versão 1.10
-**Situação:** especificação revisada com as respostas de 20/12/2026 (alteração entre arquivos, tipo EDI no pedido, OP por pedido + item, alteração manual no histórico, aviso no reprocessamento e entregas que a integração não altera como as demais), aguardando aprovação do cliente e a resposta das pendências da seção 18. Os objetos descritos aqui ainda não foram desenvolvidos.
+**Versão do documento:** 1.12 — 22/12/2026
+**Base:** plano de implementação `Docs/feature-integracao-mgr-1.md`, versão 1.18
+**Situação:** especificação revisada com as respostas de 22/12/2026 (confirmadas a "OP nova", as regras da OP em aberto e a ordem no PCP; aceita a PEND-038: os arquivos com informação ao PCP ficam marcados no monitor, com a coluna **Inf. PCP** e o filtro **Informação ao PCP**, até o PCP escolher a nova opção **Informação tratada**; confirmadas as regras de OP com mais de uma OP no item e de perda e as da entrega faturada; definido o parâmetro `MV_ALTPED` = `S`, com que a entrega faturada por completo que volta com quantidade maior é alterada; definida a entrega com quantidade zero como cancelamento, informado no monitor com o pedido, a OP e a quantidade produzida, com as regras confirmadas — seção 6.11; aceita a opção **Desfazer informação tratada**; mantida a regra da entrega que deixa de vir no arquivo), aguardando aprovação do cliente e a resposta das pendências da seção 18. Os objetos descritos aqui ainda não foram desenvolvidos.
 
 ---
 
@@ -15,7 +15,7 @@ A Evog recebe dos clientes (montadoras) a programação de entregas por EDI, pel
 Esta integração automatiza o processo em duas etapas, executadas pelo Schedule do Protheus:
 
 1. **Recepção dos arquivos:** o Protheus consulta a MGRNET, baixa os arquivos novos, guarda cada um numa tabela própria (ZZ0) e confirma à MGRNET que o arquivo foi recebido.
-2. **Geração dos pedidos:** o Protheus lê os arquivos recebidos, interpreta o **layout 5.1 (Simplificado de Programação de Entregas)** e, para as programações **diária (DELJIT)** e **mensal (DELFOR, também chamada Forecast)**, inclui os Pedidos de Venda (MATA410) na empresa/filial que produz para cada cliente. Se já existir pedido gerado pela integração com o mesmo cliente, produto e data de entrega, a integração altera a quantidade desse pedido, em vez de gerar outro, desde que não haja Ordem de Produção vinculada a ele.
+2. **Geração dos pedidos:** o Protheus lê os arquivos recebidos, interpreta o **layout 5.1 (Simplificado de Programação de Entregas)** e, para as programações **diária (DELJIT)** e **mensal (DELFOR, também chamada Forecast)**, inclui os Pedidos de Venda (MATA410) na empresa/filial que produz para cada cliente. Se já existir pedido gerado pela integração com o mesmo cliente, produto e data de entrega, a integração altera a quantidade desse pedido, em vez de gerar outro, desde que não haja Ordem de Produção em aberto vinculada a ele. Se houver, o pedido não é alterado, e o monitor orienta o PCP a excluir a OP, ou a encerrá-la quando ela já tem produção, antes do reprocessamento. A entrega que vem com quantidade zero é entendida como cancelamento: a integração não altera o pedido e informa no monitor o pedido, a OP vinculada e a quantidade produzida.
 
 Um monitor mostra cada arquivo recebido, o resultado do processamento e os pedidos gerados, e permite reprocessar os arquivos com erro. Na rotina de Pedidos de Venda (MATA410), a opção **Histórico de alterações** mostra as alterações de quantidade feitas em cada pedido, pela integração ou pelos usuários.
 
@@ -28,6 +28,7 @@ Um monitor mostra cada arquivo recebido, o resultado do processamento e os pedid
 - Concentrar o acompanhamento e o tratamento de erros num único monitor.
 - Manter um único pedido por cliente, produto e data de entrega: a programação seguinte altera a quantidade do pedido gerado pela integração, em vez de gerar outro.
 - Registrar cada alteração de quantidade e mostrá-la no próprio Pedido de Venda.
+- Avisar no monitor as entregas canceladas pelo cliente (quantidade zero), com o pedido, a OP e a produção, para a Evog tratar o pedido e a OP.
 
 ## 3. Escopo
 
@@ -36,9 +37,10 @@ Um monitor mostra cada arquivo recebido, o resultado do processamento e os pedid
 - Consulta, download e confirmação de leitura dos arquivos na API de recepção da MGRNET (`GetFileInfo`, `GetFile` e `SetDocRead`).
 - Interpretação do layout 5.1, versão `02`, para todos os clientes.
 - Geração de Pedido de Venda a partir das programações **diária (DELJIT)** e **mensal (DELFOR)**, com as mesmas regras.
-- Monitor com visualização, reprocessamento e importação manual de arquivo (protótipo de tela na seção 6.8).
-- Alteração da quantidade dos pedidos gerados pela integração com o mesmo cliente, produto e data de entrega, salvo Ordem de Produção vinculada (seção 6.9).
+- Monitor com visualização, reprocessamento e importação manual de arquivo, e com a marcação dos arquivos que têm informação ao PCP: coluna **Inf. PCP**, filtro **Informação ao PCP** e opções **Informação tratada** e **Desfazer informação tratada** (protótipo de tela na seção 6.8).
+- Alteração da quantidade dos pedidos gerados pela integração com o mesmo cliente, produto e data de entrega, salvo Ordem de Produção em aberto vinculada, caso em que o monitor mostra a OP a excluir ou encerrar, as quantidades e a ação do PCP (seção 6.9).
 - Histórico de alterações do pedido, na MATA410, com as alterações feitas pela integração e as alterações manuais de quantidade nos pedidos da integração (protótipo de tela na seção 6.10).
+- Identificação das entregas canceladas (quantidade zero) e informação, no monitor, do pedido, da OP vinculada e da quantidade produzida (seção 6.11).
 
 **Fora do escopo**
 
@@ -47,7 +49,8 @@ Um monitor mostra cada arquivo recebido, o resultado do processamento e os pedid
 - Geração de pedido a partir da programação de atraso (tipo de release `3`).
 - Previsão de Vendas (SC4) a partir do DELFOR: o DELFOR gera Pedido de Venda, como o DELJIT.
 - Alteração de pedidos incluídos manualmente ou copiados na MATA410.
-- Eliminação ou cancelamento automático de pedidos cujas entregas deixam de vir no arquivo (PEND-030) e consolidação de pedidos.
+- Abertura, exclusão e encerramento de Ordens de Produção: são feitos manualmente pelo PCP da Evog; a integração só consulta as OPs e orienta o PCP no monitor (definição de 21/12/2026).
+- Eliminação ou cancelamento automático de pedidos cujas entregas deixam de vir no arquivo (regra mantida em 22/12/2026, seção 6.11) ou vêm com quantidade zero (a integração só informa, seção 6.11) e consolidação de pedidos.
 - Liberação automática do pedido, gravação da hora de entrega e aviso de erro por e-mail.
 
 ## 4. Premissas
@@ -56,7 +59,7 @@ Um monitor mostra cada arquivo recebido, o resultado do processamento e os pedid
 |---|---|
 | P-01 | O layout usado é o 5.1 (Simplificado de Programação de Entregas), igual para todos os clientes. |
 | P-02 | As programações **diária (DELJIT)** e **mensal (DELFOR)** geram pedido, com as mesmas regras e as mesmas posições do layout. Arquivos de atraso são recebidos, registrados e descartados (status `D`). |
-| P-03 | Antes de gerar pedido, a integração procura **pedido gerado via EDI** com o mesmo cliente, o mesmo produto e a mesma data de entrega. Se encontrar, altera a quantidade desse pedido (a quantidade do arquivo substitui a anterior), desde que não haja Ordem de Produção vinculada ao item; se não encontrar, gera pedido novo. Vale também entre DELFOR e DELJIT, em qualquer ordem: mesma data, mesmo produto e mesmo cliente altera; qualquer diferença (outra data, por exemplo) gera pedido novo, seja qual for o arquivo. Pedidos incluídos manualmente não são verificados nem alterados (seção 6.9). |
+| P-03 | Antes de gerar pedido, a integração procura **pedido gerado via EDI** com o mesmo cliente, o mesmo produto e a mesma data de entrega. Se encontrar, altera a quantidade desse pedido (a quantidade do arquivo substitui a anterior), desde que não haja Ordem de Produção em aberto vinculada ao item; se não encontrar, gera pedido novo. Vale também entre DELFOR e DELJIT, em qualquer ordem: mesma data, mesmo produto e mesmo cliente altera; qualquer diferença (outra data, por exemplo) gera pedido novo, seja qual for o arquivo. Pedidos incluídos manualmente não são verificados nem alterados (seção 6.9). |
 | P-04 | A MGRNET garante que cada programação é enviada uma única vez. A integração não verifica reenvio; se acontecer, o arquivo reenviado encontra os pedidos com as mesmas quantidades e não gera pedido em dobro. |
 | P-05 | O cliente é identificado pelo **COMCODE** do emitente (campo 6 do layout, ex.: `MZ7`), gravado no cadastro do cliente. Cada COMCODE corresponde a um único cliente/loja. |
 | P-06 | Cada cliente é atendido por **uma única empresa/filial produtora**, informada no cadastro do cliente. Todos os itens do arquivo desse cliente vão para essa filial. |
@@ -68,8 +71,10 @@ Um monitor mostra cada arquivo recebido, o resultado do processamento e os pedid
 | P-12 | **Cadastros corretamente preenchidos são requisito.** A integração não usa valores reserva: cadastro faltando ou errado deixa o arquivo com erro, para correção e reprocessamento pelo monitor. |
 | P-13 | Os erros são acompanhados **só pelo monitor**, sem aviso por e-mail. O reprocessamento de erro é manual. |
 | P-14 | A importação roda num grupo de empresas por vez, hoje a empresa `01`, filial `01`. As tabelas da integração (ZZ0 e ZZ1) são compartilhadas entre as filiais desse grupo. |
-| P-15 | A Ordem de Produção gerada a partir do pedido guarda o número e o item do pedido (`C2_PEDIDO` e `C2_ITEMPV`). É por esses campos que a integração identifica a OP vinculada. |
+| P-15 | A Ordem de Produção gerada a partir do pedido guarda o número e o item do pedido (`C2_PEDIDO` e `C2_ITEMPV`). É por esses campos que a integração identifica a OP vinculada. A OP **em aberto** é a que não foi excluída nem encerrada; no Protheus, a OP é encerrada no apontamento de toda a produção ou pela opção de encerramento. A OP sem produção apontada pode ser excluída; a que já tem produção só pode ser encerrada. |
 | P-16 | A quantidade de cada entrega no arquivo é o **total da entrega** naquela data, incluído o que já foi faturado, e não um acréscimo (definição de 20/12/2026). |
+| P-17 | O parâmetro-padrão `MV_ALTPED` fica com `S` nas empresas/filiais produtoras: o Pedido de Venda já faturado pode ser alterado, pela integração e pelos usuários. Assim, a entrega faturada por completo que volta com quantidade maior altera o pedido (definição de 22/12/2026). |
+| P-18 | A entrega com quantidade zero no arquivo é o **cancelamento** dessa entrega pelo cliente (definição de 22/12/2026). A integração não altera nem elimina o pedido: informa no monitor o pedido, a OP vinculada e a quantidade produzida, e a Evog trata o pedido e a OP pelo processo normal (seção 6.11). |
 
 ## 5. Estrutura de empresas (SIGAMAT)
 
@@ -107,11 +112,11 @@ Executada pelo Schedule a cada 15 minutos, na empresa `01`, filial `01`. Process
 1. Converte o conteúdo recebido para texto e o grava no registro (campo **Conteúdo**).
 2. Lê as linhas conforme o layout 5.1 e valida a estrutura: tamanho mínimo da linha, tipo de release válido e data de entrega válida. Erro de layout leva o arquivo inteiro para **Erro**.
 3. **Tipo de release:** DELJIT (`2`) e DELFOR (`1`) seguem para a geração dos pedidos, com as mesmas regras. O arquivo de atraso (`3`) é **Desconsiderado** (status `D`), e nenhum pedido é gerado. Os tipos que geram pedido ficam no parâmetro `GK_MGRTPRL`.
-4. **Quantidade:** linhas com quantidade zero são ignoradas. Se nenhuma linha tiver quantidade, o arquivo é **Desconsiderado** com a mensagem "Arquivo sem quantidades a programar".
+4. **Quantidade zero:** a linha com quantidade zero é o **cancelamento** da entrega (definição de 22/12/2026). Ela não gera nem altera pedido: segue com as demais linhas até a empresa/filial produtora só para a busca do pedido da entrega, e o resultado vai para o campo **Resultado** (seção 6.11). O arquivo só com linhas zeradas é processado como os demais e não fica mais **Desconsiderado**.
 
 **b) Agrupamento**
 
-5. As linhas são agrupadas por **cliente (COMCODE, campo 6) + pedido do cliente (campo 11)**. As linhas do grupo que não alteram pedido existente (item d) formam **um Pedido de Venda novo**, com um item por linha. Um arquivo pode gerar vários pedidos. O layout traz uma linha por data de entrega: no DELFOR, com horizonte de meses, o pedido pode ter muitos itens (seção 16).
+5. As linhas são agrupadas por **cliente (COMCODE, campo 6) + pedido do cliente (campo 11)**. As linhas do grupo com quantidade que não alteram pedido existente (item d) formam **um Pedido de Venda novo**; as linhas zeradas (entregas canceladas) nunca entram no pedido novo, com um item por linha. Um arquivo pode gerar vários pedidos. O layout traz uma linha por data de entrega: no DELFOR, com horizonte de meses, o pedido pode ter muitos itens (seção 16).
 6. Se o grupo já tiver pedido registrado na ZZ1 (reprocessamento), ele é pulado.
 
 **c) Roteamento para a empresa/filial produtora**
@@ -125,7 +130,8 @@ Executada pelo Schedule a cada 15 minutos, na empresa `01`, filial `01`. Process
    - localiza o cliente pelo mesmo **Cod.Cli EDI** e confere se ele **não está bloqueado** nessa empresa;
    - verifica se o pedido do grupo **já existe** (proteção contra duplicidade em caso de queda no meio do processo). Se existir, devolve esse pedido sem gerar outro;
    - para cada linha, encontra o **produto** pela amarração Produto x Cliente (SA7);
-   - para cada linha, procura **item de pedido gerado via EDI** com o mesmo cliente, produto e data de entrega (seção 6.9): com a mesma quantidade, nada muda; com quantidade diferente, o item será alterado, desde que **não haja Ordem de Produção vinculada** a ele; com OP, o grupo fica com erro, e a mensagem informa a OP;
+   - para cada linha, procura **item de pedido gerado via EDI** com o mesmo cliente, produto e data de entrega (seção 6.9): com a mesma quantidade, nada muda; com quantidade diferente, o item será alterado, desde que **não haja Ordem de Produção em aberto** vinculada a ele; com OP em aberto, o grupo fica com erro, e a mensagem informa a OP a excluir ou encerrar, as quantidades e a ação do PCP; com OP só encerrada, o item é alterado, e o Resultado recebe a ação do PCP como informação;
+   - para cada linha com quantidade zero (entrega cancelada), procura o pedido da entrega e as OPs vinculadas, sem alterar nada, e prepara a informação ou a observação para o Resultado (seção 6.11);
    - para as linhas sem pedido a alterar, valida a condição de pagamento e a tabela de preço do cliente e o parâmetro de tipo de operação, e encontra o **preço** na tabela de preço do cliente e a **TES** pela TES Inteligente;
    - acumula todas as inconsistências do grupo. Se houver alguma, nada do grupo é gravado e o grupo fica com erro;
    - sem inconsistências, altera os pedidos existentes e inclui o **Pedido de Venda** novo pela rotina-padrão (MATA410), tudo de uma vez: se uma das gravações falhar, nenhuma fica gravada. Cada alteração é registrada no histórico do pedido (ZZ5).
@@ -133,8 +139,8 @@ Executada pelo Schedule a cada 15 minutos, na empresa `01`, filial `01`. Process
 
 **e) Resultado do arquivo**
 
-11. Todos os grupos processados (pedido gerado, pedido alterado ou nada a alterar): o arquivo fica **Integrado** (`I`).
-12. Algum grupo com erro, inclusive Ordem de Produção que impede a alteração: o arquivo fica com **Erro** (`E`). Os outros grupos continuam gravados. No reprocessamento, os grupos que ainda não têm pedido registrado são processados de novo, sem gerar nem alterar duas vezes.
+11. Todos os grupos processados (pedido gerado, pedido alterado, inclusive com informação ao PCP de OP encerrada, entrega cancelada informada ou nada a alterar): o arquivo fica **Integrado** (`I`). O arquivo com informação ao PCP, em qualquer status, também fica marcado no monitor (coluna **Inf. PCP** = Sim), para o PCP encontrá-lo pelo filtro **Informação ao PCP**, até marcar a informação como tratada (seção 6.8).
+12. Algum grupo com erro, inclusive Ordem de Produção em aberto que impede a alteração: o arquivo fica com **Erro** (`E`). Os outros grupos continuam gravados. No reprocessamento, os grupos que ainda não têm pedido registrado são processados de novo, sem gerar nem alterar duas vezes.
 13. Todas as mensagens ficam no campo **Resultado** do registro, com data e hora, preservando o histórico de execuções anteriores.
 
 ### 6.3 Regras de preenchimento do Pedido de Venda
@@ -183,7 +189,7 @@ As regras valem igualmente para os pedidos gerados de DELJIT e de DELFOR. Na alt
 | 11 | Pedido | 076-087 | Agrupa os pedidos; vai para **Pedido EDI** e **Pedido do cliente**. Não é usado para localizar o pedido a alterar |
 | 24 | Código do item do cliente | 224-253 | Localiza o produto na amarração Produto x Cliente; com o produto, localiza o pedido a alterar |
 | 27 | Data da entrega | 285-292 | Data de entrega do item (AAAAMMDD); localiza o pedido a alterar |
-| 29 | Quantidade da entrega | 295-311 | Quantidade do item (4 decimais); na alteração, substitui a quantidade do pedido |
+| 29 | Quantidade da entrega | 295-311 | Quantidade do item (4 decimais); na alteração, substitui a quantidade do pedido; zero = entrega cancelada (seção 6.11) |
 
 As linhas têm entre 334 e 632 posições. Linhas vazias são ignoradas, e linha com menos de 334 posições é erro de layout. O layout completo está em `Docs/Layouts_Completo_Jun2026v1.pdf`, seção 5.1.
 
@@ -205,9 +211,11 @@ O arquivo tem 5 linhas de 562 posições, até o campo 44. Em relação ao DELJI
 | Status | Legenda no monitor | Significado | Próxima ação |
 |---|---|---|---|
 | `P` — Pendente | Amarelo | Arquivo recebido, aguardando a Etapa 2 | Automática (próximo ciclo do Schedule) |
-| `I` — Integrado | Verde | Todos os grupos do arquivo processados: pedidos gerados e alterados, ou nada a alterar | Nenhuma |
-| `E` — Erro | Vermelho | Erro de layout, de cadastro ou Ordem de Produção que impede a alteração, em algum grupo | Corrigir o cadastro ou resolver a OP e **Reprocessar** pelo monitor |
-| `D` — Desconsiderado | Azul | Arquivo que, por regra, não gera pedido (atraso ou sem quantidade) | Nenhuma (não é reprocessável) |
+| `I` — Integrado | Verde | Todos os grupos do arquivo processados: pedidos gerados e alterados, entregas canceladas informadas, ou nada a alterar | Nenhuma |
+| `E` — Erro | Vermelho | Erro de layout, de cadastro ou Ordem de Produção em aberto que impede a alteração, em algum grupo | Corrigir o cadastro, ou excluir ou encerrar a OP, e **Reprocessar** pelo monitor |
+| `D` — Desconsiderado | Azul | Arquivo que, por regra, não gera pedido (atraso) | Nenhuma (não é reprocessável) |
+
+A coluna **Inf. PCP** do monitor não é um status: marca com **Sim** o arquivo cujo processamento registrou informação ao PCP de OP já encerrada (seção 6.9) ou de entrega cancelada com pedido (seção 6.11), seja qual for o status. Próxima ação: o PCP segue a ação indicada no Resultado e escolhe **Informação tratada** no monitor, que troca a marcação por **Tratada**. Se a opção for usada por engano, **Desfazer informação tratada** volta o arquivo para **Sim**.
 
 ### 6.6 Mensagens de processamento
 
@@ -217,8 +225,8 @@ O arquivo tem 5 linhas de 562 posições, até o campo 44. Em relação ao DELJI
 | Layout não reconhecido: linha `<n>` com `<x>` posições | E | Arquivo fora do layout 5.1; verificar com a MGRNET |
 | Layout não reconhecido: tipo de release `<x>` na linha `<n>` | E | Arquivo fora do layout 5.1; verificar com a MGRNET |
 | Inconsistência de layout na data de entrega | E | Verificar o arquivo com a MGRNET |
+| Layout não reconhecido: arquivo sem linhas | E | Arquivo sem nenhuma linha de programação; verificar com a MGRNET |
 | Tipo de release `<x>` não configurado para gerar pedido (GK_MGRTPRL) | D | Nenhuma: arquivo de atraso (ou tipo retirado do parâmetro) |
-| Arquivo sem quantidades a programar | D | Nenhuma |
 | Cliente não encontrado/ambíguo para o código EDI `<COMCODE>` (A1_ZIDEDI) | E | Preencher o **Cod.Cli EDI** em um único cliente/loja, na empresa central e na produtora |
 | Cliente `<cod>`/`<loja>` sem empresa/filial produtora válida (A1_ZFILPRD) | E | Preencher a **Emp/Fil Prod** do cliente com `0101`, `0102` ou `0201` |
 | Cliente `<cod>`/`<loja>` bloqueado em `<empresa>`/`<filial>` | E | Desbloquear o cliente na empresa produtora |
@@ -229,15 +237,19 @@ O arquivo tem 5 linhas de 562 posições, até o campo 44. Em relação ao DELJI
 | Produto `<cod>` sem preço na tabela `<tab>` | E | Incluir o produto, com preço vigente, na tabela de preço do cliente |
 | Parâmetro GK_MGROPER não preenchido em `<empresa>`/`<filial>` | E | Preencher o tipo de operação da filial |
 | Sem TES Inteligente (SFM) para a operação `<op>`, cliente `<cod>`/`<loja>` e produto `<prod>` | E | Cadastrar a regra de TES Inteligente (área fiscal) |
-| OP `<número>` vinculada ao pedido `<pedido>`/item `<item>` (produto `<produto>`, entrega `<data>`) impede a alteração da quantidade de `<atual>` para `<nova>` | E | O PCP ajusta ou exclui a OP; depois, **Reprocessar** (seção 6.9) |
+| Pedido `<pedido>`/item `<item>` (produto `<produto>`, entrega `<data>`) não alterado: OP em aberto. É necessário `<excluir ou encerrar>` a OP no PCP e reprocessar o arquivo. Em seguida, uma linha para cada informação: OP para exclusão ou OP para encerramento, Qtd. da OP, Qtd. no novo EDI, Qtd. produzida e Ação do PCP | E | O PCP exclui a OP sem produção ou encerra a OP que já tem produção; depois, **Reprocessar** (seção 6.9). A OP nova, quando a ação pedir, é aberta só depois do reprocessamento |
 | Mais de um pedido EDI com o produto `<produto>` e entrega `<data>`: `<pedido>`/`<item>`, ... | E | Ajustar o pedido manualmente, deixando um único pedido EDI para o produto e a data |
-| Pedido `<pedido>`/item `<item>` já tem `<quantidade>` faturada(s), mais que a quantidade do arquivo (`<quantidade>`) | E | Ajustar o pedido manualmente |
+| Pedido `<pedido>`/item `<item>` já tem `<quantidade>` faturada(s), mais que a quantidade do arquivo (`<quantidade>`) | E | Conferir a entrega com o cliente: o pedido não pode ficar com menos que o faturado, e o erro se repete enquanto os arquivos trouxerem essa quantidade (seção 16) |
 | Texto de erro da rotina de Pedido de Venda (MATA410), na inclusão ou na alteração | E | Tratar conforme a mensagem (ex.: TES bloqueada, campo obrigatório sem valor, pedido aberto por outro usuário) |
 | Falha na thread de geração do pedido em `<empresa>`/`<filial>` | E | Reprocessar; se persistir, verificar o log do servidor |
 | Pedido do grupo `<cliente>`/`<pedido>` já gerado anteriormente | — | Informativa (reprocessamento) |
 | Pedido já existente | — | Informativa: pedido gerado numa execução interrompida, agora registrado |
 | Pedido `<número>` gerado em `<empresa>`/`<filial>` com `<n>` item(ns) | — | Informativa (sucesso) |
 | Pedido `<pedido>` alterado em `<empresa>`/`<filial>`: item `<item>` (produto `<produto>`, entrega `<data>`) de `<atual>` para `<nova>` | — | Informativa (alteração; também no histórico do pedido) |
+| Informação ao PCP: pedido `<pedido>`/item `<item>` (produto `<produto>`, entrega `<data>`) alterado com OP já encerrada. Em seguida, uma linha para cada informação: OP encerrada, Qtd. da OP, Qtd. no novo EDI, Qtd. produzida e Ação do PCP | — | Informativa: o pedido foi alterado; o PCP segue a ação indicada (seção 6.9). Não muda o status do arquivo, que fica marcado na coluna Inf. PCP até o PCP escolher Informação tratada |
+| Informação ao PCP: entrega cancelada no arquivo (quantidade zero) para o pedido `<pedido>`/item `<item>` (produto `<produto>`, entrega `<data>`). O pedido não foi alterado. Em seguida, uma linha para cada informação: Qtd. do pedido, Qtd. faturada, OP em aberto, OP encerrada (ou OP vinculada: nenhuma), Qtd. da OP e Qtd. produzida | — | Informativa: o pedido não foi alterado. A Evog confere o cancelamento, elimina o saldo do pedido e, se houver OP em aberto, o PCP a exclui ou encerra; depois, **Informação tratada** (seção 6.11). Não muda o status do arquivo, que fica marcado na coluna Inf. PCP |
+| Observação: entrega cancelada no arquivo (quantidade zero) sem pedido: produto `<produto>`, entrega `<data>`. Linha ignorada. | — | Informativa: nenhuma ação |
+| Observação: entrega cancelada no arquivo (quantidade zero) para o pedido `<pedido>`/item `<item>` (produto `<produto>`, entrega `<data>`), já faturado por completo. Nada a cancelar. | — | Informativa: nenhuma ação |
 | `<n>` entrega(s) sem alteração: quantidade igual à do pedido | — | Informativa |
 | Nenhum pedido gerado ou alterado: `<n>` entrega(s) com quantidade igual à do pedido | — | Informativa (por exemplo, arquivo reenviado) |
 
@@ -254,32 +266,33 @@ Rascunho em texto da tela do monitor (rotina `u_monitorMGR`, no menu do SIGAFAT)
 **Tela 1 — Lista de arquivos (tela inicial)**
 
 ```text
-+--------------------------------------------------------------------------------------------------+
-| Monitor da Integração MGR                                                                        |
-+--------------------------------------------------------------------------------------------------+
-| [Visualizar] [Reprocessar] [Importar arquivo] [Outras Ações v]                                   |
-| Pesquisar: [Filial + Status + Data Msg  v] [______________________] [>]           [Filtrar v]    |
-+----+--------------+------------+----------+----------------+-------------+-----------+-----------+
-|    |Status        |Tipo Arquivo|Data Msg  |Arquivo         |GUI          |Dt Inclusao|Hr Inclusao|
-+----+--------------+------------+----------+----------------+-------------+-----------+-----------+
-|[AZ]|Desconsiderado|DELJIT      |17/12/2026|GM PED.txt      |             |17/12/2026 |10:12:40   |
-|[AZ]|Desconsiderado|Atraso      |17/12/2026|PED26398.TXT    |0000000100231|17/12/2026 |16:30:01   |
-|[VM]|Erro          |            |16/12/2026|PED26390.TXT    |0000000100224|16/12/2026 |11:00:02   |
-|[VM]|Erro          |DELJIT      |18/12/2026|PED26405.TXT    |0000000100238|18/12/2026 |14:15:02   |
-|[VD]|Integrado     |DELFOR      |18/12/2026|PEM26402.TXT    |0000000100235|18/12/2026 |08:15:05   |
-|[VD]|Integrado     |DELJIT      |19/12/2026|PED26411.TXT    |0000000100244|19/12/2026 |08:45:03   |
-|[AM]|Pendente      |DELFOR      |19/12/2026|PEM26412.TXT    |0000000100245|19/12/2026 |09:00:04   |
-+----+--------------+------------+----------+----------------+-------------+-----------+-----------+
++-----------------------------------------------------------------------------------------------------------+
+| Monitor da Integração MGR                                                                                 |
++-----------------------------------------------------------------------------------------------------------+
+| [Visualizar] [Reprocessar] [Importar arquivo] [Informação tratada] [Outras Ações v]                       |
+| Pesquisar: [Filial + Status + Data Msg  v] [______________________] [>]                    [Filtrar v]    |
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+|    |Status        |Inf. PCP|Tipo Arquivo|Data Msg  |Arquivo         |GUI          |Dt Inclusao|Hr Inclusao|
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+|[AZ]|Desconsiderado|        |Atraso      |17/12/2026|PED26398.TXT    |0000000100231|17/12/2026 |16:30:01   |
+|[VM]|Erro          |        |            |16/12/2026|PED26390.TXT    |0000000100224|16/12/2026 |11:00:02   |
+|[VM]|Erro          |        |DELJIT      |18/12/2026|PED26405.TXT    |0000000100238|18/12/2026 |14:15:02   |
+|[VD]|Integrado     |        |DELJIT      |17/12/2026|GM PED.txt      |             |17/12/2026 |10:12:40   |
+|[VD]|Integrado     |        |DELFOR      |18/12/2026|PEM26402.TXT    |0000000100235|18/12/2026 |08:15:05   |
+|[VD]|Integrado     |        |DELJIT      |19/12/2026|PED26411.TXT    |0000000100244|19/12/2026 |08:45:03   |
+|[AM]|Pendente      |        |DELFOR      |19/12/2026|PEM26412.TXT    |0000000100245|19/12/2026 |09:00:04   |
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
 ```
 
-- Colunas: cor do status (legenda), Status, Tipo Arquivo, Data Msg, Arquivo, GUI, Dt Inclusao e Hr Inclusao.
+- Colunas: cor do status (legenda), Status, Inf. PCP, Tipo Arquivo, Data Msg, Arquivo, GUI, Dt Inclusao e Hr Inclusao.
+- **Inf. PCP** mostra **Sim** quando o processamento do arquivo registrou informação ao PCP de OP já encerrada (seção 6.9) ou de entrega cancelada com pedido (seção 6.11); passa a **Tratada** quando o PCP escolhe **Informação tratada** (Tela 5) e volta a **Sim** com **Desfazer informação tratada** (Tela 6); fica em branco nos demais arquivos. Nenhum arquivo do exemplo tem informação ao PCP; os arquivos com Sim aparecem no exemplo do filtro **Informação ao PCP**, logo abaixo.
 - A ordem da lista acompanha a chave escolhida em **Pesquisar**: Filial + ID, Filial + GUI ou Filial + Status + Data Msg. No exemplo, Filial + Status + Data Msg, que agrupa os arquivos por status.
-- As linhas do exemplo mostram os casos possíveis: arquivo importado manualmente (GUI em branco), arquivo de atraso, arquivo com conteúdo inválido (Tipo Arquivo em branco), arquivo com erro de cadastro, DELFOR e DELJIT integrados e um DELFOR aguardando a Etapa 2.
+- As linhas do exemplo mostram os casos possíveis: arquivo de atraso, arquivo com conteúdo inválido (Tipo Arquivo em branco), arquivo com erro de cadastro, DELFOR e DELJIT integrados e um DELFOR aguardando a Etapa 2. Entre os integrados, o `GM PED.txt` foi importado manualmente (GUI em branco) e só tem uma entrega cancelada, sem pedido (seção 6.11).
 
 **Legenda e filtros**
 
 ```text
- Legenda (duplo clique na coluna de cor)     Filtrar (filtros prontos por status)
+ Legenda (duplo clique na coluna de cor)     Filtrar (filtros prontos)
 +--------------------------------------+    +--------------------------------------+
 | Legenda                              |    | Filtros                              |
 +--------------------------------------+    +--------------------------------------+
@@ -287,6 +300,7 @@ Rascunho em texto da tela do monitor (rotina `u_monitorMGR`, no menu do SIGAFAT)
 |  [VD]  Integrado                     |    |  [ ] Integrado                       |
 |  [VM]  Erro                          |    |  [x] Erro                            |
 |  [AZ]  Desconsiderado                |    |  [ ] Desconsiderado                  |
+|                                      |    |  [ ] Informação ao PCP               |
 |                                      |    |  ----------------------------------  |
 |                           [Fechar]   |    |  Criar filtro (qualquer campo)...    |
 +--------------------------------------+    +--------------------------------------+
@@ -294,6 +308,21 @@ Rascunho em texto da tela do monitor (rotina `u_monitorMGR`, no menu do SIGAFAT)
 
 - O duplo clique na coluna de cor abre a janela **Legenda**.
 - Cada status também vira um filtro pronto em **Filtrar**. Na rotina diária, o usuário marca **Erro** para ver só os arquivos que precisam de tratamento. Também é possível criar filtros por qualquer campo, por exemplo, Tipo Arquivo = DELFOR.
+- O filtro pronto **Informação ao PCP** mostra só os arquivos com **Sim** na coluna Inf. PCP, em qualquer status. Na rotina diária, o PCP marca esse filtro para ver as ações que deve seguir, como abrir uma OP nova ou tratar uma entrega cancelada (seção 7).
+
+Lista com o filtro **Informação ao PCP** marcado. O `PED26415.TXT`, terceiro exemplo da pasta Resultado (Tela 2), chegou depois da lista acima e alterou um pedido cuja OP já estava encerrada: o arquivo está **Integrado** e marcado com **Sim**. O `PED26420.TXT`, que chegou em seguida, cancelou uma entrega que tem pedido e OP (pasta Resultado — entrega cancelada, na Tela 2): também está **Integrado** e marcado com **Sim**.
+
+```text
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+|    |Status        |Inf. PCP|Tipo Arquivo|Data Msg  |Arquivo         |GUI          |Dt Inclusao|Hr Inclusao|
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+|[VD]|Integrado     |Sim     |DELJIT      |20/12/2026|PED26415.TXT    |0000000100248|20/12/2026 |08:30:02   |
+|[VD]|Integrado     |Sim     |DELJIT      |21/12/2026|PED26420.TXT    |0000000100252|21/12/2026 |08:30:03   |
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+```
+
+- Depois de seguir a ação, o PCP escolhe **Informação tratada** (Tela 5): a coluna Inf. PCP passa a **Tratada**, e o arquivo sai do filtro. Assim, o filtro mostra só as informações que ainda estão pendentes. Se a opção for usada por engano, **Desfazer informação tratada** (Tela 6) devolve o arquivo ao filtro.
+- Um novo processamento não retira a marcação. Só os arquivos com **Erro** podem ser reprocessados; se o reprocessamento registrar informação nova, o arquivo é marcado de novo, mesmo que a informação anterior já tenha sido tratada.
 
 **Tela 2 — Visualizar**
 
@@ -313,6 +342,7 @@ Abre o arquivo posicionado, só para consulta. Os dados do arquivo ficam em quat
 |  |  Tamanho      [      2820]                              Assunto      [PROGRAMA MENSAL   ] |   |
 |  |  Dt Inclusao  [18/12/2026]                              Hr Inclusao  [08:15:05]           |   |
 |  |  Dt Process.  [18/12/2026]                              Hr Process.  [10:05:47]           |   |
+|  |  Inf. PCP     [   ]                                                                       |   |
 |  +-------------------------------------------------------------------------------------------+   |
 |                                                                                                  |
 |  Pedidos gerados                                                                                 |
@@ -359,9 +389,9 @@ Demais pastas do mesmo arquivo:
 - **Conteúdo:** o arquivo convertido para texto, como recebido (layout 5.1).
 - **Base64:** o conteúdo original recebido da MGRNET, guardado para auditoria e suporte.
 
-**Pasta Resultado — alteração de pedido e OP vinculada**
+**Pasta Resultado — alteração de pedido e OP em aberto**
 
-Exemplos de arquivos que encontram pedidos já gerados pela integração (seção 6.9). No primeiro, o DELJIT `PED26411.TXT` da lista alterou o item 02 do pedido 000119, gerou um pedido novo para a única data sem pedido e não mexeu nas outras três entregas, que vieram com a mesma quantidade. No segundo, o `PED26405.TXT` (status Erro) não foi gravado, porque uma OP vinculada ao item 01 do mesmo pedido impediu a alteração da quantidade:
+Exemplos de arquivos que encontram pedidos já gerados pela integração (seção 6.9). No primeiro, o DELJIT `PED26411.TXT` da lista alterou o item 02 do pedido 000119, gerou um pedido novo para a única data sem pedido e não mexeu nas outras três entregas, que vieram com a mesma quantidade. No segundo, o `PED26405.TXT` (status Erro) não foi gravado, porque o item 01 do mesmo pedido tem OP em aberto: como a OP já tem produção, o Resultado informa a OP a encerrar, a quantidade da OP, a do novo EDI, a já produzida e a ação do PCP, com os números da primeira linha do quadro da seção 6.9. No terceiro, o DELJIT `PED26415.TXT`, que chegou depois da lista da Tela 1, alterou o item 01 do pedido 000127, cuja OP já estava encerrada com as 1.000 peças produzidas: o arquivo ficou **Integrado**, e o Resultado registra a ação do PCP como informação:
 
 ```text
 +---------+-----------+----------+--------+
@@ -378,13 +408,65 @@ Exemplos de arquivos que encontram pedidos já gerados pela integração (seçã
 | Arquivo | Resultado | Conteúdo | Base64 |
 +---------+           +----------+--------+-------------------------------------------------+
 |  18/12/2026 14:30:05                                                                      |
-|  OP 00045601001 vinculada ao pedido 000119/item 01 (produto PRODUTO A, entrega            |
-|  21/12/2026) impede a alteração da quantidade de 500 para 650                             |
+|  Pedido 000119/item 01 (produto PRODUTO A, entrega 21/12/2026) não alterado: OP em        |
+|  aberto. É necessário encerrar a OP no PCP e reprocessar o arquivo.                       |
+|    OP para encerramento: 00045601001                                                      |
+|    Qtd. da OP: 1.000                                                                      |
+|    Qtd. no novo EDI: 800                                                                  |
+|    Qtd. produzida: 300                                                                    |
+|    Ação do PCP: Encerrar a OP e produzir mais 500 em OP nova                              |
++-------------------------------------------------------------------------------------------+
+
++---------+-----------+----------+--------+
+| Arquivo | Resultado | Conteúdo | Base64 |
++---------+           +----------+--------+-------------------------------------------------+
+|  20/12/2026 08:45:10                                                                      |
+|  Pedido 000127 alterado em 01/01: item 01 (produto PRODUTO C, entrega 23/12/2026)         |
+|  de 1.000 para 1.200                                                                      |
+|  Informação ao PCP: pedido 000127/item 01 (produto PRODUTO C, entrega 23/12/2026)         |
+|  alterado com OP já encerrada.                                                            |
+|    OP encerrada: 00045801001                                                              |
+|    Qtd. da OP: 1.000                                                                      |
+|    Qtd. no novo EDI: 1.200                                                                |
+|    Qtd. produzida: 1.000                                                                  |
+|    Ação do PCP: Produzir mais 200 em OP nova                                              |
 +-------------------------------------------------------------------------------------------+
 ```
 
 - A grade **Pedidos gerados** mostra só os pedidos novos (ZZ1). As alterações ficam na pasta **Resultado** e no histórico de cada pedido (seção 6.10).
-- No segundo exemplo, nada do grupo foi gravado, nem as outras entregas: o grupo é gravado inteiro ou não é gravado. Depois que o PCP ajustar ou excluir a OP, o usuário reprocessa o arquivo.
+- No segundo exemplo, nada do grupo foi gravado, nem as outras entregas: o grupo é gravado inteiro ou não é gravado. Como a OP já tem 300 peças produzidas, o Protheus não permite excluí-la, e o monitor orienta encerrá-la. Depois do encerramento, o usuário reprocessa o arquivo, o pedido passa a 800, e o Resultado acrescenta, como informação, a ação que falta: produzir mais 500 em OP nova (seção 6.9).
+- No terceiro exemplo, a informação ao PCP não muda o status: o arquivo continua **Integrado** e não aparece no filtro **Erro**. Ele fica marcado com **Sim** na coluna Inf. PCP e aparece no filtro **Informação ao PCP** (Tela 1), que o PCP confere na rotina diária (seção 7). Depois de abrir a OP nova de 200, o PCP escolhe **Informação tratada** (Tela 5).
+
+**Pasta Resultado — entrega cancelada (quantidade zero)**
+
+Exemplos de arquivos com entrega cancelada (seção 6.11). No primeiro, o `GM PED.txt` da lista só traz a entrega de 11/12/2026 com quantidade zero, e não há pedido da integração para ela: a linha é ignorada, com uma observação, e o arquivo fica **Integrado**, sem marcação. No segundo, o DELJIT `PED26420.TXT` traz quantidade zero para a entrega de 22/12/2026 do item 02 do pedido 000119, que o `PED26411.TXT` tinha alterado para 480; depois disso, o PCP abriu a OP 00045701001, de 480 peças, que já tem 150 produzidas. As outras quatro entregas do arquivo vieram com a mesma quantidade:
+
+```text
++---------+-----------+----------+--------+
+| Arquivo | Resultado | Conteúdo | Base64 |
++---------+           +----------+--------+-------------------------------------------------+
+|  17/12/2026 10:15:03                                                                      |
+|  Observação: entrega cancelada no arquivo (quantidade zero) sem pedido: produto           |
+|  PRODUTO D, entrega 11/12/2026. Linha ignorada.                                           |
++-------------------------------------------------------------------------------------------+
+
++---------+-----------+----------+--------+
+| Arquivo | Resultado | Conteúdo | Base64 |
++---------+           +----------+--------+-------------------------------------------------+
+|  21/12/2026 08:45:12                                                                      |
+|  Nenhum pedido gerado ou alterado: 4 entrega(s) com quantidade igual à do pedido          |
+|  Informação ao PCP: entrega cancelada no arquivo (quantidade zero) para o pedido          |
+|  000119/item 02 (produto PRODUTO A, entrega 22/12/2026). O pedido não foi alterado.       |
+|    Qtd. do pedido: 480                                                                    |
+|    Qtd. faturada: 0                                                                       |
+|    OP em aberto: 00045701001                                                              |
+|    Qtd. da OP: 480                                                                        |
+|    Qtd. produzida: 150                                                                    |
++-------------------------------------------------------------------------------------------+
+```
+
+- No segundo exemplo, o pedido continua com 480 peças e a OP continua em aberto: a integração não altera o pedido nem mexe na OP, e a OP em aberto não deixa o arquivo com erro. O arquivo fica **Integrado**, com **Sim** na coluna Inf. PCP, e aparece no filtro **Informação ao PCP** (Tela 1).
+- Depois de conferir o cancelamento, a Evog elimina o saldo do pedido, o PCP encerra a OP (que já tem produção) e escolhe **Informação tratada** (Tela 5). As 150 peças produzidas ficam em estoque.
 
 **Tela 3 — Reprocessar**
 
@@ -494,16 +576,152 @@ Para contingência e testes. Não depende do arquivo posicionado na lista.
 +------------------------------------------------------------+
 ```
 
+**Tela 5 — Informação tratada**
+
+Disponível só para arquivos com **Sim** na coluna Inf. PCP, em qualquer status. O PCP usa esta opção depois de seguir a ação indicada no Resultado (seção 6.9) ou de tratar a entrega cancelada (seção 6.11).
+
+```text
+1. Confirmação
+
++------------------------------------------------------------+
+| Informação tratada                                         |
++------------------------------------------------------------+
+| Confirma que a informação ao PCP do arquivo PED26415.TXT   |
+| foi tratada? Último processamento: 20/12/2026 08:45:10.    |
+| O arquivo sai do filtro Informação ao PCP.                 |
+|                                               [Sim]  [Não] |
++------------------------------------------------------------+
+
+2. Resultado
+
++------------------------------------------------------------+
+| Informação tratada                                         |
++------------------------------------------------------------+
+| Informação ao PCP do arquivo PED26415.TXT marcada como     |
+| tratada.                                                   |
+|                                                       [OK] |
++------------------------------------------------------------+
+
+3. Arquivo sem informação ao PCP
+
++------------------------------------------------------------+
+| Não permitido                                              |
++------------------------------------------------------------+
+| Somente arquivos com informação ao PCP podem ser marcados  |
+| como tratados                                              |
+|                                                       [OK] |
++------------------------------------------------------------+
+
+4. Arquivo processado de novo enquanto a confirmação estava aberta
+
++------------------------------------------------------------+
+| Informação tratada                                         |
++------------------------------------------------------------+
+| O arquivo foi processado de novo enquanto a confirmação    |
+| estava aberta. Confira a pasta Resultado antes de marcar   |
+| a informação como tratada.                                 |
+|                                                       [OK] |
++------------------------------------------------------------+
+```
+
+Pasta **Resultado** do `PED26415.TXT` depois da opção:
+
+```text
++---------+-----------+----------+--------+
+| Arquivo | Resultado | Conteúdo | Base64 |
++---------+           +----------+--------+-------------------------------------------------+
+|  20/12/2026 08:45:10                                                                      |
+|  Pedido 000127 alterado em 01/01: item 01 (produto PRODUTO C, entrega 23/12/2026)         |
+|  de 1.000 para 1.200                                                                      |
+|  Informação ao PCP: pedido 000127/item 01 (produto PRODUTO C, entrega 23/12/2026)         |
+|  alterado com OP já encerrada.                                                            |
+|    OP encerrada: 00045801001                                                              |
+|    Qtd. da OP: 1.000                                                                      |
+|    Qtd. no novo EDI: 1.200                                                                |
+|    Qtd. produzida: 1.000                                                                  |
+|    Ação do PCP: Produzir mais 200 em OP nova                                              |
+|  20/12/2026 14:02:33                                                                      |
+|  Informação ao PCP tratada por Ana                                                        |
++-------------------------------------------------------------------------------------------+
+```
+
+Na lista sem filtro, o `PED26415.TXT` passa a mostrar **Tratada** na coluna Inf. PCP e sai do filtro **Informação ao PCP**:
+
+```text
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+|    |Status        |Inf. PCP|Tipo Arquivo|Data Msg  |Arquivo         |GUI          |Dt Inclusao|Hr Inclusao|
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+|[VD]|Integrado     |Tratada |DELJIT      |20/12/2026|PED26415.TXT    |0000000100248|20/12/2026 |08:30:02   |
++----+--------------+--------+------------+----------+----------------+-------------+-----------+-----------+
+```
+
+- A opção não muda o status do arquivo nem a data e a hora do último processamento. A informação continua no Resultado, para consulta em **Visualizar**.
+- O item 4 só acontece com arquivo com **Erro** reprocessado por outro usuário enquanto a confirmação estava aberta: nada é gravado, e o PCP confere o Resultado antes de repetir a operação.
+- Se a informação foi marcada como tratada por engano, **Desfazer informação tratada** (Tela 6) devolve o arquivo ao filtro.
+
+**Tela 6 — Desfazer informação tratada**
+
+Disponível só para arquivos com **Tratada** na coluna Inf. PCP, em qualquer status. Serve para corrigir a opção Informação tratada usada por engano, por exemplo, antes de o PCP abrir a OP nova. Fica em **Outras Ações** quando não cabe na barra de botões, conforme o padrão do FWMBrowse.
+
+```text
+1. Confirmação
+
++------------------------------------------------------------+
+| Desfazer informação tratada                                |
++------------------------------------------------------------+
+| Confirma desfazer a informação tratada do arquivo          |
+| PED26415.TXT?                                              |
+| O arquivo volta para o filtro Informação ao PCP.           |
+|                                               [Sim]  [Não] |
++------------------------------------------------------------+
+
+2. Resultado
+
++------------------------------------------------------------+
+| Desfazer informação tratada                                |
++------------------------------------------------------------+
+| Informação ao PCP do arquivo PED26415.TXT de volta ao      |
+| filtro Informação ao PCP.                                  |
+|                                                       [OK] |
++------------------------------------------------------------+
+
+3. Arquivo sem informação tratada (Inf. PCP com Sim ou em branco)
+
++------------------------------------------------------------+
+| Não permitido                                              |
++------------------------------------------------------------+
+| Somente informações ao PCP já tratadas podem ser           |
+| desfeitas                                                  |
+|                                                       [OK] |
++------------------------------------------------------------+
+
+4. Marcação alterada enquanto a confirmação estava aberta
+
++------------------------------------------------------------+
+| Desfazer informação tratada                                |
++------------------------------------------------------------+
+| A marcação do arquivo mudou enquanto a confirmação estava  |
+| aberta. Confira a pasta Resultado.                         |
+|                                                       [OK] |
++------------------------------------------------------------+
+```
+
+- Depois da opção, a coluna Inf. PCP volta a **Sim**, e o arquivo volta ao filtro **Informação ao PCP**. O status e a data e a hora do último processamento não mudam.
+- No Resultado, depois da linha "Informação ao PCP tratada por Ana", fica registrado, com data e hora, "Informação tratada desfeita por `<usuário>`". Quando o PCP seguir a ação, escolhe **Informação tratada** de novo, e o Resultado registra mais uma linha.
+- O item 4 acontece quando outro usuário desfez a marcação, ou um reprocessamento registrou informação nova, enquanto a confirmação estava aberta: nada é gravado.
+
 **Operações**
 
 | Operação | Onde | Disponível para | O que faz |
 |---|---|---|---|
 | Pesquisar | Barra da lista | Todos os arquivos | Localiza um arquivo pela chave escolhida (Filial + ID, Filial + GUI ou Filial + Status + Data Msg). A lista passa a seguir a ordem dessa chave |
-| Filtrar | Barra da lista | Todos os arquivos | Filtros prontos por status (Pendente, Integrado, Erro e Desconsiderado) e filtros por qualquer campo |
+| Filtrar | Barra da lista | Todos os arquivos | Filtros prontos por status (Pendente, Integrado, Erro e Desconsiderado), filtro pronto **Informação ao PCP** (arquivos com Sim na coluna Inf. PCP) e filtros por qualquer campo |
 | Legenda | Duplo clique na coluna de cor | Todos os arquivos | Mostra a cor de cada status |
 | Visualizar | Botão | Todos os status | Mostra as pastas Arquivo, Resultado, Conteúdo e Base64 e a grade Pedidos gerados. As alterações de pedido aparecem na pasta Resultado. Só consulta |
 | Reprocessar | Botão | Só status Erro | Avisa se já houver arquivo mais recente do mesmo remetente integrado, pede confirmação, reprocessa o arquivo e mostra o status final. Pedidos já gerados ou alterados não se repetem (seção 6.7). Nos demais status, mostra "Somente registros com erro podem ser reprocessados" |
 | Importar arquivo | Botão | Não depende do arquivo posicionado | Seleciona um `.txt` no layout 5.1 (DELJIT ou DELFOR), copia para o servidor e grava como Pendente, com remetente MANUAL e sem GUI. Mostra o ID gravado. A Etapa 2 processa o arquivo no próximo ciclo |
+| Informação tratada | Botão | Só arquivos com Sim na coluna Inf. PCP, em qualquer status | Pede confirmação, com a data e a hora do último processamento, troca a marcação por Tratada e registra no Resultado quem tratou. O arquivo sai do filtro Informação ao PCP, e o status não muda. Nos demais arquivos, mostra "Somente arquivos com informação ao PCP podem ser marcados como tratados" |
+| Desfazer informação tratada | Botão ou Outras Ações | Só arquivos com Tratada na coluna Inf. PCP, em qualquer status | Pede confirmação, volta a marcação para Sim e registra no Resultado quem desfez. O arquivo volta ao filtro Informação ao PCP, e o status não muda. Nos demais arquivos, mostra "Somente informações ao PCP já tratadas podem ser desfeitas" |
 | Outras Ações | Botão | — | Recursos-padrão do Protheus para a lista. A divisão entre botões e Outras Ações segue o padrão do FWMBrowse |
 
 **Status e operações**
@@ -512,8 +730,8 @@ Para contingência e testes. Não depende do arquivo posicionado na lista.
 |---|---|---|---|
 | `P` — Pendente | Amarelo | Sim | Não: a Etapa 2 processa no próximo ciclo |
 | `I` — Integrado | Verde | Sim | Não |
-| `E` — Erro | Vermelho | Sim | Sim, depois da correção do cadastro ou da OP |
-| `D` — Desconsiderado | Azul | Sim | Não: por regra, o arquivo não gera pedido (atraso ou sem quantidade) |
+| `E` — Erro | Vermelho | Sim | Sim, depois da correção do cadastro ou da exclusão ou do encerramento da OP |
+| `D` — Desconsiderado | Azul | Sim | Não: por regra, o arquivo não gera pedido (atraso) |
 
 O significado de cada status está na seção 6.5.
 
@@ -522,6 +740,7 @@ O significado de cada status está na seção 6.5.
 | Tabela | Campo | Título | Lista | Visualizar |
 |---|---|---|---|---|
 | ZZ0 | ZZ0_STATUS | Status | Sim (texto e cor da legenda) | Pasta Arquivo |
+| ZZ0 | ZZ0_INFPCP | Inf. PCP | Sim (Sim, Tratada ou em branco) | Pasta Arquivo |
 | ZZ0 | ZZ0_TPARQ | Tipo Arquivo | Sim | Pasta Arquivo |
 | ZZ0 | ZZ0_DATA | Data Msg | Sim | Pasta Arquivo |
 | ZZ0 | ZZ0_ARQUIV | Arquivo | Sim | Pasta Arquivo |
@@ -550,7 +769,7 @@ Não aparecem na tela: `ZZ0_FILIAL` e `ZZ1_FILIAL`, em branco porque as tabelas 
 
 ### 6.9 Alteração de pedido existente
 
-Definição de 19/12/2026: o Pedido de Venda gerado pela integração pode ser alterado pelo arquivo seguinte, desde que não exista Ordem de Produção vinculada a ele. Como a programação é substitutiva (cada arquivo reapresenta o horizonte do item), a integração deixa de gerar um pedido novo para a entrega que já tem pedido.
+Definição de 19/12/2026: o Pedido de Venda gerado pela integração pode ser alterado pelo arquivo seguinte, desde que não exista Ordem de Produção em aberto vinculada a ele (definição de 21/12/2026). Como a programação é substitutiva (cada arquivo reapresenta o horizonte do item), a integração deixa de gerar um pedido novo para a entrega que já tem pedido.
 
 **Quando o pedido é alterado**
 
@@ -569,16 +788,76 @@ O pedido do cliente (campo 11) não entra na busca: um DELJIT altera o pedido ge
 | Nenhum pedido da integração para o cliente, o produto e a data | A linha vai para o pedido novo do grupo |
 | Pedido com a mesma quantidade | Nada; a entrega é contada como "sem alteração" |
 | Pedido com quantidade diferente, sem OP vinculada ao item | Altera a quantidade do item para a do arquivo e registra a alteração no histórico (ZZ5) |
-| Pedido com quantidade diferente e OP vinculada ao item | Erro do grupo, com o número da OP; nada do grupo é gravado |
+| Pedido com quantidade diferente e só OP encerrada vinculada ao item | Altera a quantidade, como acima, e acrescenta ao Resultado, como informação, a OP encerrada, as quantidades e a ação do PCP |
+| Pedido com quantidade diferente e OP em aberto vinculada ao item | Erro do grupo; nada do grupo é gravado, e o monitor mostra a OP a excluir ou encerrar, as quantidades e a ação do PCP |
 | Mais de um pedido da integração para o cliente, o produto e a data | Erro do grupo, com os pedidos na mensagem; a Evog ajusta o pedido manualmente |
-| Item com faturamento parcial e quantidade diferente, igual ou maior que a faturada | Altera a quantidade do item para a do arquivo, que é o total da entrega, incluído o já faturado (salvo OP vinculada) |
-| Item com faturamento e quantidade do arquivo menor que a faturada | Erro do grupo, com a quantidade faturada; a Evog ajusta o pedido manualmente |
-| Item totalmente faturado e quantidade diferente | Depende do parâmetro `MV_ALTPED`: com `N`, a MATA410 recusa a alteração, e o grupo vai para erro; a confirmar na homologação |
+| Item com faturamento parcial e quantidade diferente, igual ou maior que a faturada | Altera a quantidade do item para a do arquivo, que é o total da entrega, incluído o já faturado (salvo OP em aberto) |
+| Item com faturamento e quantidade do arquivo menor que a faturada | Erro do grupo, com a quantidade faturada; a Evog confere a entrega com o cliente |
+| Item totalmente faturado e quantidade do arquivo maior que a faturada | Altera a quantidade do item para a do arquivo, e o item volta a ter saldo a entregar (parâmetro `MV_ALTPED` = `S`, premissa P-17), salvo OP em aberto |
 | Item eliminado por resíduo | Não é considerado; a linha vai para o pedido novo |
 
-**Ordem de Produção vinculada**
+**Ordem de Produção em aberto** (definições de 21/12/2026)
 
-A OP vinculada é a que tem o número e o item do pedido (`C2_PEDIDO` e `C2_ITEMPV`, premissa P-15), em qualquer situação, inclusive encerrada; OP excluída não conta. A verificação é feita no **pedido + item** que seria alterado (definição de 20/12/2026) e só quando a quantidade muda: a OP de outro item do mesmo pedido, ou de um item que veio com a mesma quantidade, não impede o processamento. Com OP, a mensagem no monitor informa a OP, o pedido, o item, o produto, a data e as quantidades. Depois que o PCP ajustar ou excluir a OP, o usuário reprocessa o arquivo pelo monitor.
+A OP vinculada é a que tem o número e o item do pedido (`C2_PEDIDO` e `C2_ITEMPV`, premissa P-15). Só a OP **em aberto** impede a alteração: OP excluída ou encerrada não conta. Até a definição de 21/12/2026, a OP encerrada também impedia. A verificação é feita no **pedido + item** que seria alterado (definição de 20/12/2026) e só quando a quantidade muda: a OP de outro item do mesmo pedido, ou de um item que veio com a mesma quantidade, não impede o processamento.
+
+Com OP em aberto, nada do grupo é gravado: o pedido não é alterado, e o arquivo fica com **Erro**. A pasta **Resultado** do monitor traz o que o PCP precisa para fazer o procedimento manualmente (exemplo na seção 6.8). A OP sem produção é **excluída**. A OP que já tem produção, que o Protheus não permite excluir, é **encerrada**, e a OP encerrada libera o reprocessamento, como a excluída:
+
+| Informação | Conteúdo |
+|---|---|
+| OP para exclusão | OP em aberto sem produção apontada |
+| OP para encerramento | OP em aberto que já tem produção (ou perda) apontada |
+| Qtd. da OP | Quantidade atual da OP gerada para o pedido, com as alterações feitas pelo PCP; na OP encerrada, a quantidade que ela produziu |
+| Qtd. no novo EDI | Quantidade da entrega no arquivo novo |
+| Qtd. produzida | Peças boas já produzidas; a perda apontada não conta; 0 quando nada foi produzido |
+| Ação do PCP | Orientação conforme a quantidade nova e a produzida, pelo quadro abaixo |
+
+**Ação do PCP.** Quadro recebido em 21/12/2026, com uma OP de 1.000 peças, e o texto que o monitor mostra, conforme as respostas de 21/12/2026 à PEND-036:
+
+| OP original | Novo EDI | Produzido | Quadro recebido | Ação do PCP no monitor |
+|---|---|---|---|---|
+| 1.000 | 800 | 300 | Produzir mais 500 | Encerrar a OP e produzir mais 500 em OP nova |
+| 1.000 | 800 | 800 | Encerrar a OP | Encerrar a OP |
+| 1.000 | 800 | 900 | Encerrar e manter 100 em estoque | Encerrar e manter 100 em estoque |
+| 1.000 | 800 | 1.000 | Manter 200 em estoque excedente | Manter 200 em estoque excedente |
+| 1.000 | 1.200 | 600 | Produzir mais 600, sendo 200 em OP complementar | Encerrar a OP e produzir mais 600 em OP nova |
+| 1.000 | 800 | 0 | (caso fora do quadro) | Produzir 800 (a OP, sem produção, é excluída) |
+
+Regra geral, para quaisquer quantidades:
+
+- **Nada produzido:** o PCP exclui a OP, e a ação é "Produzir" a quantidade nova, em OP nova.
+- Produzido **menor** que a quantidade nova: "Encerrar a OP e produzir mais" a diferença, em OP nova (800 − 300 = 500; 1.200 − 600 = 600). A OP atual não continua, porque, em aberto, ela impede o reprocessamento.
+- Produzido **igual** à quantidade nova: "Encerrar a OP".
+- Produzido **maior** que a quantidade nova, com a OP ainda não concluída: "Encerrar e manter" a sobra em estoque (900 − 800 = 100).
+- OP **concluída** (produzido igual ou maior que a quantidade da OP) e produzido maior que a quantidade nova: "Manter" a sobra em estoque excedente (1.000 − 800 = 200).
+
+A perda apontada não conta como produzida, porque essas peças não vão para o cliente. Exemplo: OP de 1.000 com 280 peças boas e 20 de perda e arquivo de 800 → Qtd. produzida 280 e "Encerrar a OP e produzir mais 520 em OP nova" (definição de 22/12/2026).
+
+Se o item do pedido tiver mais de uma OP (por exemplo, uma encerrada e outra em aberto), o monitor lista as OPs em aberto, separadas em exclusão e encerramento, e calcula a ação com os totais do item: a quantidade das OPs, em que a encerrada conta pelo que produziu, e o total produzido (definição de 22/12/2026). Exemplo: a OP de 1.000 foi encerrada com 300, o pedido passou a 800, e o PCP abriu a OP nova de 500, que já tem 200 produzidas; chega um arquivo com 900 → o monitor lista só a OP de 500, para encerramento, com Qtd. da OP 800 (300 da encerrada + 500), Qtd. produzida 500 (300 + 200) e "Encerrar a OP e produzir mais 400 em OP nova". Se a conta olhasse só a OP de 500, a ação mandaria produzir mais 700, e sobrariam 300 peças. Quando a OP em aberto não tem produção, mas uma OP já encerrada do item tem, a ação começa por "Excluir", e não por "Encerrar" (por exemplo, "Excluir a OP e produzir mais 600 em OP nova").
+
+**Sequência no PCP.** (1) O PCP exclui ou encerra a OP indicada; (2) o usuário reprocessa o arquivo pelo monitor, e o pedido é alterado; (3) só depois, se a ação pedir, o PCP abre a OP nova. A OP nova vinculada ao pedido, aberta antes do reprocessamento, também está em aberto e impede a alteração de novo. A abertura, a exclusão e o encerramento de OPs são de responsabilidade do PCP da Evog e são feitos manualmente: a integração só consulta as OPs (definição de 21/12/2026).
+
+**OP já encerrada** (definição de 21/12/2026). Quando a quantidade muda e o item só tem OP encerrada, o pedido é alterado, sem erro, e o Resultado acrescenta, como informação, a OP encerrada, as quantidades e a ação do PCP. Isso acontece quando toda a produção foi apontada antes de o arquivo chegar e também no reprocessamento, depois que o PCP encerra a OP. Exemplos:
+
+| Situação | Ação do PCP (informação) |
+|---|---|
+| OP de 1.000 encerrada com as 1.000 peças produzidas; arquivo com 800 | Manter 200 em estoque excedente |
+| A mesma OP; arquivo com 1.200 | Produzir mais 200 em OP nova |
+| OP de 1.000 encerrada pelo PCP com 300 produzidas; o arquivo de 800 é reprocessado | Produzir mais 500 em OP nova |
+| OP encerrada com a produção igual à quantidade do arquivo novo | Nenhuma: nada é registrado |
+
+No reprocessamento do segundo exemplo da seção 6.8 (`PED26405.TXT`), depois que o PCP encerra a OP, o Resultado acrescenta, abaixo do erro anterior:
+
+```text
+Pedido 000119 alterado em 01/01: item 01 (produto PRODUTO A, entrega 21/12/2026) de 1.000 para 800
+Informação ao PCP: pedido 000119/item 01 (produto PRODUTO A, entrega 21/12/2026) alterado com OP já encerrada.
+  OP encerrada: 00045601001
+  Qtd. da OP: 300
+  Qtd. no novo EDI: 800
+  Qtd. produzida: 300
+  Ação do PCP: Produzir mais 500 em OP nova
+```
+
+A informação não muda o status: o arquivo fica **Integrado**. Para o PCP não depender do filtro **Erro**, o arquivo fica marcado com **Sim** na coluna **Inf. PCP** do monitor e aparece no filtro pronto **Informação ao PCP** (definição de 22/12/2026, seção 6.8). A marcação vale em qualquer status: um arquivo com **Erro** em um grupo também é marcado quando outro grupo do mesmo arquivo altera pedido com OP já encerrada. Depois de seguir a ação, o PCP escolhe **Informação tratada** no monitor: a coluna Inf. PCP passa a **Tratada**, e o arquivo sai do filtro. Um novo processamento não retira a marcação; se o reprocessamento de um arquivo com **Erro** registrar informação nova, o arquivo é marcado de novo (seção 6.8, Tela 5).
 
 **O que muda no pedido**
 
@@ -586,7 +865,7 @@ Só a quantidade do item (`C6_QTDVEN`): a quantidade do arquivo é o total da en
 
 **Tudo ou nada por grupo**
 
-As alterações e a inclusão do pedido novo de um grupo (cliente + pedido do cliente) são gravadas de uma vez. Se qualquer uma falhar (OP vinculada, cadastro, recusa da MATA410 ou pedido aberto por outro usuário), nenhuma fica gravada, e o arquivo fica com **Erro**. Os outros grupos do mesmo arquivo seguem normalmente.
+As alterações e a inclusão do pedido novo de um grupo (cliente + pedido do cliente) são gravadas de uma vez. Se qualquer uma falhar (OP em aberto, cadastro, recusa da MATA410 ou pedido aberto por outro usuário), nenhuma fica gravada, e o arquivo fica com **Erro**. Os outros grupos do mesmo arquivo seguem normalmente.
 
 **Exemplo**
 
@@ -606,10 +885,10 @@ No monitor, o arquivo fica **Integrado**, e a pasta Resultado mostra as duas alt
 **Entregas que a integração não altera como as demais** (definição de 20/12/2026)
 
 - **Dois pedidos da integração para a mesma entrega.** Exemplo: um arquivo trouxe os pedidos do cliente `PED-A` e `PED-B` com o mesmo item e a mesma data, 15/03, e gerou dois Pedidos de Venda. O arquivo seguinte, com 15/03, encontra os dois: o arquivo fica com **Erro**, com os dois pedidos na mensagem, e a Evog ajusta o pedido manualmente.
-- **Entrega já faturada que volta com outra quantidade.** A quantidade do arquivo é sempre o total da entrega. Exemplo: o item 02, entrega 15/03, tem 1.040 peças, das quais 400 já faturadas; o arquivo novo traz 980 para 15/03 → o item passa a 980, com 580 a entregar, e o histórico registra a variação de -60. Se o arquivo trouxer 400, o item fica sem saldo a entregar. Se trouxer menos do que o faturado (por exemplo, 300), o pedido não pode ficar com essa quantidade: o arquivo fica com **Erro**, com a quantidade faturada na mensagem, e a Evog ajusta o pedido manualmente.
+- **Entrega já faturada que volta com outra quantidade.** A quantidade do arquivo é sempre o total da entrega. Exemplo: o item 02, entrega 15/03, tem 1.040 peças, das quais 400 já faturadas; o arquivo novo traz 980 para 15/03 → o item passa a 980, com 580 a entregar, e o histórico registra a variação de -60. Se o arquivo trouxer 400, o item fica sem saldo a entregar. Se trouxer menos do que o faturado (por exemplo, 300), o pedido não pode ficar com essa quantidade: o arquivo fica com **Erro**, com a quantidade faturada na mensagem, e a Evog confere a entrega com o cliente. Enquanto os arquivos trouxerem menos que o faturado, o erro se repete, e as outras datas do mesmo pedido do cliente também ficam paradas (seção 16). A entrega com faturamento também passa pela verificação de OP, como as demais: com OP em aberto, o grupo fica com erro (definição de 22/12/2026).
 - **Entrega com saldo eliminado (resíduo).** Exemplo: o saldo do item 03, entrega 05/04, foi eliminado, e a GM manda 05/04 de novo com 500 peças → o item eliminado é ignorado, e a entrega gera um pedido novo com as 500 peças.
 
-Item **totalmente** faturado que volta com outra quantidade: com o parâmetro `MV_ALTPED` = `N`, a própria MATA410 não aceita alterar o item, e o arquivo fica com **Erro**, com a mensagem da rotina. Esse comportamento será conferido na homologação, no ambiente da Evog.
+Item **totalmente** faturado que volta com quantidade maior: o item é alterado e volta a ter saldo a entregar, porque o parâmetro `MV_ALTPED` fica com `S` (premissa P-17, definição de 22/12/2026). Exemplo: o item 02 tem 1.040 peças, todas faturadas; o arquivo novo traz 1.200 para 15/03 → o item passa a 1.200, com 160 a entregar, e o histórico registra a variação de 160. Se o arquivo trouxer menos do que o faturado, vale a regra acima, e o arquivo fica com **Erro**. Se o parâmetro estiver com `N` em alguma empresa/filial produtora, a MATA410 recusa a alteração, e o arquivo fica com **Erro**, com a mensagem da rotina (lista de conferência na seção 14).
 
 ### 6.10 Histórico de alterações do pedido — protótipo de tela
 
@@ -699,6 +978,50 @@ Quando um usuário altera, na MATA410, a quantidade de um item de pedido gerado 
 
 Não aparecem na tela: `ZZ5_FILIAL`, `ZZ5_PEDIDO` (é o pedido posicionado), `ZZ5_USUARI`, `ZZ5_ORIGEM` e `ZZ5_IDZZ0` (o arquivo que fez a alteração), guardados para auditoria. Todos os campos são só de consulta.
 
+### 6.11 Entrega cancelada (quantidade zero)
+
+Definição de 22/12/2026: a entrega que vem no arquivo com quantidade zero é entendida como **cancelamento** dessa entrega pelo cliente. A integração verifica se existe Pedido de Venda para a entrega, a Ordem de Produção vinculada e a quantidade já produzida, se houver, e informa no monitor. Se não existir pedido, a linha é ignorada, com uma observação no monitor. Até esta definição, a linha zerada era ignorada sem nenhum registro (PEND-031, seção 18). As regras desta seção foram confirmadas pela Evog em 22/12/2026.
+
+A entrega que simplesmente deixa de vir no arquivo não é tratada pela integração: a Evog elimina o pedido da entrega cancelada pelo processo normal (regra mantida em 22/12/2026, PEND-030, seção 18).
+
+**Como a entrega cancelada é verificada**
+
+A integração procura o pedido como na alteração (seção 6.9): pedido gerado pela integração, com o mesmo cliente, o mesmo produto e a mesma data de entrega. Pedidos incluídos manualmente, cópias de pedido e itens com o saldo eliminado (resíduo) não são considerados. Para cada item encontrado, a integração lê as OPs vinculadas ao pedido + item (premissa P-15).
+
+| Situação encontrada | O que a integração faz | Marca a coluna Inf. PCP |
+|---|---|---|
+| Nenhum pedido da integração para o cliente, o produto e a data | Ignora a linha e registra uma observação no Resultado | Não |
+| Pedido com saldo a entregar | Não altera o pedido e registra no Resultado a informação do cancelamento: pedido, quantidades, OPs e produção | Sim |
+| Pedido já faturado por completo | Não altera o pedido e registra uma observação: não há saldo a cancelar | Não |
+| Mais de um pedido da integração para a mesma entrega | Uma informação ou observação para cada pedido, sem erro | Conforme cada pedido |
+
+**O que a integração não faz.** Não altera, não elimina nem bloqueia o pedido, e não mexe na OP. O pedido continua com o saldo, e a OP continua como está, até a Evog tratá-los pelo processo normal: eliminar o saldo do pedido e, no PCP, excluir a OP sem produção ou encerrar a OP com produção. A abertura, a exclusão e o encerramento de OPs continuam com o PCP (seção 3).
+
+**Informação no monitor**
+
+| Informação | Conteúdo |
+|---|---|
+| Qtd. do pedido | Quantidade atual do item do pedido |
+| Qtd. faturada | Quantidade já faturada do item; 0 quando nada foi faturado |
+| OP em aberto | OPs vinculadas ao item que não foram excluídas nem encerradas |
+| OP encerrada | OPs vinculadas ao item que já foram encerradas |
+| Qtd. da OP | Como na seção 6.9: quantidade atual das OPs em aberto mais o que as OPs encerradas produziram |
+| Qtd. produzida | Peças boas já produzidas nas OPs do item; a perda apontada não conta; 0 quando nada foi produzido |
+
+Cada linha de OP só aparece quando há OP desse tipo. Sem OP vinculada, a informação traz "OP vinculada: nenhuma", sem as quantidades da OP. A informação não traz uma "Ação do PCP" calculada, como a da seção 6.9: a decisão sobre o saldo do pedido e as peças já produzidas fica com a Evog. O exemplo completo está na seção 6.8 (pasta Resultado — entrega cancelada).
+
+| Situação | O que o Resultado mostra |
+|---|---|
+| `GM PED.txt`: entrega de 11/12/2026 com quantidade zero, sem pedido | Observação "entrega cancelada ... sem pedido ... Linha ignorada"; arquivo **Integrado**, sem marcação |
+| Item 02 do pedido 000119, com 480 peças, sem faturamento e sem OP | Informação com Qtd. do pedido 480, Qtd. faturada 0 e "OP vinculada: nenhuma"; arquivo marcado |
+| O mesmo item, com a OP de 480 em aberto e 150 peças produzidas | Informação com a OP em aberto, Qtd. da OP 480 e Qtd. produzida 150; arquivo marcado, sem erro |
+| Item com 1.040 peças, das quais 400 já faturadas | Informação com Qtd. faturada 400; a Evog elimina o saldo de 640 |
+| Item com as 1.040 peças faturadas | Observação "já faturado por completo. Nada a cancelar"; sem marcação |
+
+**Arquivo e grupo.** A linha zerada não gera nem altera pedido, mas precisa do cliente e da amarração Produto x Cliente para procurar o pedido: sem amarração, o grupo fica com **Erro**, como nas outras linhas. A entrega cancelada não gera erro de OP em aberto, de mais de um pedido nem de quantidade faturada, e as outras entregas do grupo seguem normalmente. O arquivo só com entregas zeradas, como o `GM PED.txt`, é processado como os demais e fica **Integrado**; o status **Desconsiderado** fica só para o arquivo de atraso (ou de tipo retirado do parâmetro `GK_MGRTPRL`, seção 6.6). A informação é registrada quando o grupo é gravado sem erro, como a da OP encerrada; se outra linha do mesmo grupo tiver erro, a informação aparece no reprocessamento.
+
+**Depois da informação.** Com o arquivo marcado (coluna Inf. PCP = Sim), a Evog confere o cancelamento e elimina o saldo do pedido, o PCP exclui ou encerra a OP, e quem tratou escolhe **Informação tratada** no monitor (seção 6.8, Tela 5). Enquanto o pedido tiver saldo, cada arquivo que trouxer a mesma entrega com quantidade zero registra a informação de novo e também fica marcado. Depois que o saldo é eliminado, os arquivos seguintes só registram a observação "sem pedido", porque o item com saldo eliminado não é considerado. Se o cliente voltar a mandar quantidade para essa data, a entrega gera pedido novo (seção 6.9).
+
 ## 7. Fluxo operacional
 
 Diagrama do fluxo geral: `Docs/Fluxo.drawio` (imagem em `Docs/Fluxo.drawio.png`).
@@ -720,19 +1043,22 @@ Diagrama do fluxo geral: `Docs/Fluxo.drawio` (imagem em `Docs/Fluxo.drawio.png`)
 
 [Schedule Etapa 2 — 15 min, empresa 01/filial 01]
   ZZ0 Pendente -> converte e lê o layout 5.1 -> erro de layout? -sim-> Erro
-     -> atraso (tipo fora do GK_MGRTPRL) ou sem quantidade? -sim-> Desconsiderado
+     -> atraso (tipo fora do GK_MGRTPRL)? -sim-> Desconsiderado
      -> DELJIT ou DELFOR: agrupa por cliente + pedido do cliente
      -> para cada grupo: já tem pedido na ZZ1? -sim-> próximo grupo
         -> cliente na empresa central (Cod.Cli EDI) -> Emp/Fil Prod
         -> na empresa/filial produtora:
              cliente desbloqueado -> pedido já existe? -> produto (SA7)
              -> pedido EDI com o mesmo cliente, produto e data?
-                  sim, quantidade diferente: OP vinculada? -sim-> erro do grupo
-                                                           -não-> altera a quantidade + histórico (ZZ5)
+                  sim, quantidade diferente: OP em aberto? -sim-> erro do grupo (OP a excluir ou encerrar e ação do PCP)
+                                                           -não-> altera a quantidade + histórico (ZZ5) (+ informação ao PCP se houver OP encerrada)
                   não: preço (tabela do cliente) -> TES Inteligente -> pedido novo
+             -> entrega com quantidade zero (cancelada): pedido EDI com saldo?
+                  sim: informação ao PCP (pedido, OP, produzido) | não: observação; nada é alterado
              -> grava alterações e pedido novo de uma vez
         -> sucesso: registra o pedido novo na ZZ1 | erro: acumula a mensagem
   -> todos os grupos processados: Integrado | algum erro: Erro
+  -> informação ao PCP em algum grupo: marca Inf. PCP = Sim (o status não muda)
 ```
 
 **Papéis no processo**
@@ -743,16 +1069,17 @@ Diagrama do fluxo geral: `Docs/Fluxo.drawio` (imagem em `Docs/Fluxo.drawio.png`)
 | Usuário responsável pelo EDI | Acompanha o monitor; trata os arquivos com erro e reprocessa | Diariamente |
 | Cadastro / comercial | Mantém clientes (Cod.Cli EDI, Emp/Fil Prod, condição, tabela), amarrações Produto x Cliente e tabelas de preço | Antes da entrada em produção e a cada cliente ou item novo |
 | Fiscal | Define o tipo de operação e mantém as regras de TES Inteligente das filiais | Antes da entrada em produção e quando as regras mudarem |
-| PCP | Ajusta ou exclui a Ordem de Produção que impede a alteração de um pedido | Quando o monitor indicar OP vinculada |
-| Comercial / faturamento | Libera e fatura os pedidos pelo processo normal | Conforme a rotina da Evog |
+| PCP | Exclui a Ordem de Produção em aberto sem produção, ou encerra a que já tem produção, quando ela impede a alteração de um pedido; depois do reprocessamento, segue a ação indicada no monitor (abrir OP nova com o que falta ou manter a sobra em estoque) e marca a informação como tratada. Na entrega cancelada, exclui ou encerra a OP informada. Abertura, exclusão e encerramento de OPs são sempre manuais | Quando o monitor indicar OP em aberto ou trouxer informação ao PCP (diariamente, pelo filtro **Informação ao PCP**) |
+| Comercial / faturamento | Libera e fatura os pedidos pelo processo normal; elimina o saldo do pedido da entrega cancelada informada no monitor (seção 6.11) | Conforme a rotina da Evog |
 | TI / infraestrutura | Mantém o Schedule, a saída HTTPS para a MGRNET e os diretórios no servidor | Contínuo |
 
 **Rotina diária do usuário**
 
 1. Abrir o monitor e, em **Filtrar**, marcar o filtro **Erro** (vermelho). As telas estão na seção 6.8.
-2. Ler o campo **Resultado** e corrigir o cadastro indicado (tabela da seção 6.6). Se a mensagem for de OP vinculada, acionar o PCP para ajustar ou excluir a OP.
+2. Ler o campo **Resultado** e corrigir o cadastro indicado (tabela da seção 6.6). Se a mensagem for de OP em aberto, acionar o PCP para excluir ou encerrar a OP, conforme indicado; a OP nova, se a ação pedir, só é aberta depois do reprocessamento (passo 3).
 3. Selecionar o arquivo e escolher **Reprocessar**.
-4. Conferir que o status passou para **Integrado** e, em **Visualizar**, os pedidos gerados e, na pasta **Resultado**, os pedidos alterados. O histórico de cada pedido fica na MATA410 (seção 6.10).
+4. Conferir que o status passou para **Integrado** e, em **Visualizar**, os pedidos gerados e, na pasta **Resultado**, os pedidos alterados e, se houver, a informação ao PCP, que o PCP deve seguir (por exemplo, abrir a OP nova). O histórico de cada pedido fica na MATA410 (seção 6.10).
+5. PCP: em **Filtrar**, marcar o filtro **Informação ao PCP**. Para cada arquivo da lista, ler na pasta **Resultado** os blocos "Informação ao PCP", seguir a ação indicada (por exemplo, abrir a OP nova com o que falta) e escolher **Informação tratada**. Na entrega cancelada, a Evog confere o cancelamento, o comercial elimina o saldo do pedido, e o PCP exclui ou encerra a OP informada antes da opção (seção 6.11). O arquivo sai do filtro, que fica só com o que ainda está pendente. Se a opção for usada por engano, **Desfazer informação tratada** devolve o arquivo ao filtro.
 
 ## 8. Tabelas customizadas
 
@@ -797,6 +1124,7 @@ As três tabelas são alimentadas só pela integração: no monitor e no histór
 | ZZ0_DTPROC | Data | 8 | Dt Process. | Data do último processamento |
 | ZZ0_HRPROC | Caractere | 8 | Hr Process. | Hora do último processamento |
 | ZZ0_STATUS | Caractere | 1 | Status | `P`=Pendente; `I`=Integrado; `E`=Erro; `D`=Desconsiderado |
+| ZZ0_INFPCP | Caractere | 1 | Inf. PCP | `S`=Sim quando o processamento registrou informação ao PCP de OP já encerrada ou de entrega cancelada com pedido; `T`=Tratada depois da opção **Informação tratada** do monitor; em branco nos demais casos. Não é limpo num novo processamento; a opção **Desfazer informação tratada** volta de Tratada para Sim |
 | ZZ0_TPARQ | Caractere | 1 | Tipo Arquivo | `1`=DELFOR; `2`=DELJIT; `3`=Atraso (tipo de release do arquivo) |
 | ZZ0_TEXTO | Memo | 10 | Conteudo | Conteúdo do arquivo em texto |
 | ZZ0_RESULT | Memo | 10 | Resultado | Log de processamento, com data e hora de cada execução |
@@ -867,12 +1195,12 @@ Os parâmetros são criados nas empresas `01` e `02`. Usuário e senha da MGRNET
 
 | Rotina | Módulo | Descrição | Opções |
 |---|---|---|---|
-| `custom.evog.integracaoMGR.monitor.u_monitorMGR` — Monitor da Integração MGR | SIGAFAT | Browse dos arquivos recebidos (ZZ0), com legenda por status | **Visualizar** (arquivo e pedidos gerados), **Reprocessar** (só status Erro) e **Importar arquivo** (contingência) |
+| `custom.evog.integracaoMGR.monitor.u_monitorMGR` — Monitor da Integração MGR | SIGAFAT | Browse dos arquivos recebidos (ZZ0), com legenda por status | **Visualizar** (arquivo e pedidos gerados), **Reprocessar** (só status Erro), **Importar arquivo** (contingência), **Informação tratada** (só arquivos com Sim em Inf. PCP) e **Desfazer informação tratada** (só arquivos com Tratada em Inf. PCP) |
 | MATA410 — Pedidos de Venda (rotina-padrão) | SIGAFAT | Nova opção em **Outras Ações**, incluída pelo ponto de entrada `MA410MNU` | **Histórico de alterações** do pedido posicionado (seção 6.10). Aparece para quem tem acesso à MATA410, sem cadastro de menu |
 
-A lista também tem **Pesquisar**, **Filtrar** (com filtros prontos por status) e a janela **Legenda**, aberta com duplo clique na coluna de cor. Protótipo de tela, com todos os campos e operações: seção 6.8.
+A lista também tem **Pesquisar**, **Filtrar** (com filtros prontos por status e o filtro **Informação ao PCP**) e a janela **Legenda**, aberta com duplo clique na coluna de cor. Protótipo de tela, com todos os campos e operações: seção 6.8.
 
-O monitor é incluído no menu do SIGAFAT (Configurador > Menus), no grupo de usuários responsável pelo EDI, definido na implantação.
+O monitor é incluído no menu do SIGAFAT (Configurador > Menus), no grupo de usuários responsável pelo EDI e no grupo do PCP, que confere o filtro **Informação ao PCP** (seção 7), definidos na implantação.
 
 **Agendamentos (Schedule — não são menus)**
 
@@ -895,7 +1223,7 @@ Pasta no repositório: `Integracoes/MGR/`.
 | `custom.evog.integracaoMGR.layout51.tlpp` | Leitura e validação do layout 5.1 |
 | `custom.evog.integracaoMGR.buscaArquivosMGR.tlpp` | Etapa 1 — recepção dos arquivos (Job: `u_jBuscaArquivosMGR`; Schedule: `u_sBuscaArquivosMGR`) |
 | `custom.evog.integracaoMGR.processaPedidos.tlpp` | Etapa 2 — leitura, filtros, agrupamento e roteamento dos pedidos (Job: `u_jProcessaPedidos`; Schedule: `u_sProcessaPedidos`; reprocessamento: `u_processaPedidos`) |
-| `custom.evog.integracaoMGR.geraPedido.tlpp` | Geração e alteração do Pedido de Venda na empresa/filial produtora: cliente, duplicidade, produto, busca do pedido a alterar e da OP vinculada, preço, TES, alteração e inclusão pela MATA410 e gravação do histórico (ZZ5), tudo de uma vez por grupo (`u_geraPedido`). Se o ambiente não aceitar o nome com namespace, ganha o atalho `U_MGRGERPV` |
+| `custom.evog.integracaoMGR.geraPedido.tlpp` | Geração e alteração do Pedido de Venda na empresa/filial produtora: cliente, duplicidade, produto, busca do pedido a alterar e da OP em aberto, com a orientação ao PCP, preço, TES, alteração e inclusão pela MATA410 e gravação do histórico (ZZ5), tudo de uma vez por grupo (`u_geraPedido`). Se o ambiente não aceitar o nome com namespace, ganha o atalho `U_MGRGERPV` |
 | `custom.evog.integracaoMGR.monitor.tlpp` | Monitor da integração (`u_monitorMGR`, `u_reprocessar`, `u_importarArquivo`) |
 | `custom.evog.integracaoMGR.tabelaZZ5.tlpp` | Gravação e leitura do histórico de alterações (tabela ZZ5) |
 | `custom.evog.integracaoMGR.historicoPedido.tlpp` | Tela de histórico de alterações do pedido, com `FWBrowse` (`u_historicoPedido`). Se o menu não aceitar o nome com namespace, ganha o atalho `U_MGRHISPV` |
@@ -934,8 +1262,9 @@ Lista de conferência para a implantação. Cadastros corretamente preenchidos s
 - [ ] Produtos ativos, com a unidade de medida em que o cliente programa (não há conversão).
 - [ ] Tabela de preço do cliente com os produtos e preços vigentes.
 - [ ] Tipo de operação (`GK_MGROPER`) definido pelo fiscal e regras de TES Inteligente cadastradas para clientes nacionais e de exportação.
+- [ ] Parâmetro-padrão `MV_ALTPED` com `S` (premissa P-17), para a integração alterar a entrega faturada por completo que volta com quantidade maior.
 - [ ] Campos obrigatórios do pedido com inicializador ou gatilho.
-- [ ] PCP orientado: a Ordem de Produção gerada a partir do pedido fica vinculada a ele (`C2_PEDIDO` e `C2_ITEMPV`) e impede a alteração da quantidade do item pela integração; o monitor indica a OP.
+- [ ] PCP orientado: a Ordem de Produção gerada a partir do pedido fica vinculada a ele (`C2_PEDIDO` e `C2_ITEMPV`) e, em aberto, impede a alteração da quantidade do item pela integração; o monitor indica a OP a excluir (sem produção) ou a encerrar (com produção), as quantidades e a ação do PCP; o arquivo é reprocessado depois, e a OP nova, quando a ação pedir, só é aberta depois do reprocessamento. Abertura, exclusão e encerramento de OPs são manuais, de responsabilidade do PCP, que também confere diariamente o filtro **Informação ao PCP** do monitor e marca cada informação como tratada depois de seguir a ação (seção 7).
 
 **Servidor e ambiente**
 
@@ -943,7 +1272,7 @@ Lista de conferência para a implantação. Cadastros corretamente preenchidos s
 - [ ] Diretórios `\mgr\logs\` e `\mgr\import\` criados no servidor.
 - [ ] Schedules (ou jobs) das duas etapas ativos na empresa `01`, filial `01`.
 - [ ] Update executado nas empresas `01` e `02` (tabelas ZZ0, ZZ1 e ZZ5, campos e parâmetros).
-- [ ] Monitor incluído no menu do SIGAFAT do grupo de usuários do EDI.
+- [ ] Monitor incluído no menu do SIGAFAT do grupo de usuários do EDI e do grupo do PCP.
 - [ ] Opção **Histórico de alterações** visível em Outras Ações da MATA410 (ponto de entrada `MA410MNU` no ambiente).
 - [ ] Acesso ao Configurador restrito, porque a senha da MGRNET fica no parâmetro `GK_MGRPSW`.
 
@@ -957,9 +1286,16 @@ Lista de conferência para a implantação. Cadastros corretamente preenchidos s
 
 | Ponto | Descrição | Situação |
 |---|---|---|
-| Demanda acumulada | A programação de entregas é substitutiva: cada release reapresenta o horizonte do item. A entrega que volta com o mesmo cliente, produto e data altera o pedido gerado pela integração, sem acumular demanda (seção 6.9). Continuam: a entrega cancelada pela montadora, que só deixa de vir no arquivo; a entrega que vem em data diferente (por exemplo, a necessidade do DELFOR que o DELJIT distribui em outras datas), que gera pedido novo e mantém o anterior; e o item que não pode ser alterado (OP vinculada, mais de um pedido para a mesma entrega, quantidade menor que a faturada ou item totalmente faturado). Eliminar resíduos de pedidos anteriores fica fora do escopo | Reduzido pela alteração de pedidos. Datas diferentes: aceito em 20/12/2026 (a Evog ajusta os pedidos substituídos pelo processo normal). Itens que não podem ser alterados: definidos em 20/12/2026 (seção 6.9). Cancelamento de entregas a confirmar (seção 18) |
+| Demanda acumulada | A programação de entregas é substitutiva: cada release reapresenta o horizonte do item. A entrega que volta com o mesmo cliente, produto e data altera o pedido gerado pela integração, sem acumular demanda (seção 6.9). Continuam: a entrega cancelada pela montadora, que só deixa de vir no arquivo; a entrega que vem em data diferente (por exemplo, a necessidade do DELFOR que o DELJIT distribui em outras datas), que gera pedido novo e mantém o anterior; e o item que não pode ser alterado (OP em aberto, mais de um pedido para a mesma entrega, quantidade menor que a faturada ou item totalmente faturado). Eliminar resíduos de pedidos anteriores fica fora do escopo | Reduzido pela alteração de pedidos. Datas diferentes: aceito em 20/12/2026 (a Evog ajusta os pedidos substituídos pelo processo normal). Itens que não podem ser alterados: definidos em 20/12/2026 (seção 6.9). Entrega com quantidade zero: informada no monitor (definido em 22/12/2026, seção 6.11). Entrega que deixa de vir no arquivo: aceito em 22/12/2026 (a Evog elimina o pedido pelo processo normal, seção 6.11) |
 | Reenvio de arquivo | Se a MGRNET reenviar o mesmo programa com outro identificador, o arquivo encontra os pedidos com as mesmas quantidades e não gera nem altera nada | Mitigado pela alteração de pedidos; a MGRNET garante o envio único |
-| Ordem de Produção vinculada | Quando muda a quantidade de um item com OP, o grupo inteiro (cliente + pedido do cliente) fica com erro e nada dele é gravado, inclusive as outras datas. Enquanto a OP não for ajustada, os arquivos seguintes do mesmo pedido também ficam com erro | Verificação no pedido + item (definido em 20/12/2026): a OP de uma entrega não bloqueia as outras quando elas não mudam; a mensagem indica a OP; reprocessamento depois do ajuste |
+| Ordem de Produção em aberto | Quando muda a quantidade de um item com OP em aberto, o grupo inteiro (cliente + pedido do cliente) fica com erro e nada dele é gravado, inclusive as outras datas. Enquanto a OP não for excluída ou encerrada, os arquivos seguintes do mesmo pedido também ficam com erro | Verificação no pedido + item (definido em 20/12/2026): a OP de uma entrega não bloqueia as outras quando elas não mudam. O monitor indica a OP a excluir ou encerrar, as quantidades e a ação do PCP (definido em 21/12/2026); reprocessamento depois da exclusão ou do encerramento |
+| OP com produção | O Protheus só exclui OP sem produção apontada; a OP com produção só pode ser encerrada | Resolvido em 21/12/2026: a OP com produção é encerrada, e a OP encerrada libera o reprocessamento; a OP já encerrada quando o arquivo chega não impede a alteração e gera informação ao PCP (seção 6.9) |
+| OP nova antes do reprocessamento | A OP nova vinculada ao pedido, aberta pelo PCP antes de o arquivo ser reprocessado, está em aberto e impede a alteração de novo | Orientação ao PCP: abrir a OP nova só depois do reprocessamento (seções 6.9 e 7) |
+| Informação ao PCP em arquivo integrado | A informação de OP encerrada fica no Resultado de um arquivo **Integrado**, que a rotina diária não filtra; uma falta de produção ("Produzir mais 200 em OP nova") pode só aparecer na entrega | Mitigado em 22/12/2026: o arquivo fica marcado na coluna **Inf. PCP**, e o PCP confere diariamente o filtro **Informação ao PCP** e marca cada informação como tratada depois de seguir a ação (seções 6.8 e 7) |
+| Informação marcada como tratada por engano | O PCP escolhe **Informação tratada** antes de seguir a ação, e o arquivo sai do filtro | Baixo: a confirmação mostra a data e a hora do último processamento; o Resultado registra quem tratou, e a informação continua lá para consulta. A opção **Desfazer informação tratada** devolve o arquivo ao filtro (seção 6.8, Tela 6) |
+| Entrega com menos que o faturado | O cliente manda uma entrega com quantidade menor que a já faturada (ex.: 300 com 400 faturadas). O pedido não pode ficar abaixo do faturado: o grupo inteiro fica com erro, inclusive as outras datas do mesmo pedido do cliente, e o erro se repete em cada arquivo enquanto o cliente mandar essa quantidade | Aceito em 22/12/2026: a mensagem traz a quantidade faturada, e a Evog confere a entrega com o cliente; se o caso for frequente, reavaliar a regra |
+| Pedido faturado alterado | Com o parâmetro `MV_ALTPED` = `S`, a integração e os usuários podem alterar pedido já faturado. Se o parâmetro estiver com `N` em alguma empresa/filial produtora, a entrega faturada por completo que volta com quantidade maior fica com erro | Definido em 22/12/2026 (premissa P-17); parâmetro na lista de conferência (seção 14), conferido na homologação |
+| Entrega cancelada com pedido | A integração só informa: o pedido continua com o saldo, e a OP como está, até a Evog tratá-los. Enquanto isso, o pedido continua na carteira e pode ser liberado e faturado. Cada arquivo que trouxer a entrega zerada registra a informação de novo e fica marcado | Definido em 22/12/2026 (seção 6.11): o PCP confere o filtro **Informação ao PCP** na rotina diária (seção 7); depois da eliminação do saldo, os arquivos seguintes só registram observação, sem marcação |
 | Arquivo antigo reprocessado | Reprocessar um arquivo com erro depois que um mais recente já foi integrado volta as quantidades antigas, porque a quantidade do arquivo substitui a do pedido | Mitigado: o Reprocessar avisa quando há arquivo mais recente do mesmo remetente já integrado (seção 6.8, Tela 3); conferir o histórico do pedido |
 | Histórico das alterações manuais | O registro da alteração manual depende de pontos de entrada da MATA410. Se o registro falhar depois de o pedido ser gravado, o pedido fica alterado e a linha do histórico não é gravada | Baixo: o pedido não é afetado; conferido na homologação |
 | Pedido em uso | Se um usuário estiver alterando o pedido na MATA410, a integração pode não conseguir alterá-lo; o grupo fica com erro, sem gravação parcial | Reprocessar depois que o usuário sair do pedido |
@@ -971,7 +1307,7 @@ Lista de conferência para a implantação. Cadastros corretamente preenchidos s
 
 ## 17. Cenários de homologação
 
-Os cenários completos (TEST-001 a TEST-051) estão na seção 6 do plano de implementação. Os principais, do ponto de vista funcional:
+Os cenários completos (TEST-001 a TEST-059) estão na seção 6 do plano de implementação. Os principais, do ponto de vista funcional:
 
 | Cenário | Resultado esperado |
 |---|---|
@@ -981,7 +1317,7 @@ Os cenários completos (TEST-001 a TEST-051) estão na seção 6 do plano de imp
 | Arquivo de atraso | Arquivo **Desconsiderado**, tipo Atraso, sem pedido |
 | Parâmetro `GK_MGRTPRL` sem o `1` e arquivo DELFOR | Arquivo **Desconsiderado**, sem pedido: o DELFOR pode ser desligado sem alterar fonte |
 | DELFOR com mais de 99 linhas no mesmo pedido do cliente | Um pedido com todos os itens, com numeração alfanumérica depois do 99 |
-| Arquivo DELJIT sem quantidade (como o `GM PED.txt` de exemplo) | Arquivo **Desconsiderado**, sem pedido |
+| Arquivo DELJIT só com uma entrega zerada e sem pedido para ela (como o `GM PED.txt` de exemplo) | Arquivo **Integrado**, sem pedido e sem marcação, com a observação "entrega cancelada ... sem pedido ... Linha ignorada" |
 | Cliente sem **Cod.Cli EDI**, item sem amarração, produto sem preço, sem regra de TES Inteligente | Arquivo com **Erro** e a mensagem correspondente; nenhum pedido do grupo |
 | Correção do cadastro e **Reprocessar** | Só os pedidos que faltavam são gerados; arquivo **Integrado** |
 | Cliente com **Emp/Fil Prod** `0201` e `0102` | Pedido gerado na empresa/filial informada; o registro na ZZ1 mostra empresa, filial e número |
@@ -990,13 +1326,31 @@ Os cenários completos (TEST-001 a TEST-051) estão na seção 6 do plano de imp
 | Mesmo arquivo importado duas vezes | O segundo não gera pedido nem altera, porque as quantidades são iguais às dos pedidos; arquivo **Integrado**, com "Nenhum pedido gerado ou alterado" |
 | Falha de download ou de gravação | Arquivo não é marcado como recebido na MGRNET e é baixado no próximo ciclo |
 | Cópia, na MATA410, de um pedido gerado pela integração | Pedido novo com os campos de origem EDI em branco, inclusive Tipo EDI |
-| Monitor conferido contra o protótipo (seção 6.8) | Colunas, legenda, filtros por status, pastas da visualização, grade de pedidos e mensagens de Reprocessar e Importar arquivo conforme o protótipo |
+| Monitor conferido contra o protótipo (seção 6.8) | Colunas, inclusive Inf. PCP, legenda, filtros por status e Informação ao PCP, pastas da visualização, grade de pedidos e mensagens de Reprocessar, Importar arquivo e Informação tratada conforme o protótipo |
 | DELFOR seguinte com quantidades diferentes em duas datas e uma data nova (exemplo da seção 6.9) | Dois itens do pedido alterados, com o histórico gravado; um pedido novo para a data nova; as outras entregas sem alteração; arquivo **Integrado** |
-| O mesmo arquivo, com OP vinculada a um dos itens alterados | Arquivo com **Erro** e a mensagem com a OP; nada do grupo gravado. Depois de ajustar a OP, o Reprocessar grava as alterações |
-| OP vinculada a outro item do pedido, ou a um item que veio com a mesma quantidade | Sem erro: a verificação é no pedido + item, e o item com a mesma quantidade não é alterado |
+| O mesmo arquivo, com OP em aberto vinculada a um dos itens alterados | Arquivo com **Erro**; no Resultado, a OP a excluir ou encerrar, a quantidade da OP, a do novo EDI, a produzida e a ação do PCP; nada do grupo gravado. Depois de excluir ou encerrar a OP, o Reprocessar grava as alterações |
+| OP em aberto vinculada a outro item do pedido, ou a um item que veio com a mesma quantidade | Sem erro: a verificação é no pedido + item, e o item com a mesma quantidade não é alterado |
+| Ação do PCP: OP de 1.000 em aberto e novo EDI de 800, com 300, 800, 900 e 1.000 produzidas; novo EDI de 1.200 com 600 produzidas | Arquivo com **Erro**, a OP para encerramento e, no Resultado, a ação da seção 6.9: encerrar a OP e produzir mais 500 em OP nova; encerrar a OP; encerrar e manter 100 em estoque; manter 200 em estoque excedente; encerrar a OP e produzir mais 600 em OP nova |
+| OP sem produção e arquivo com 800 | Arquivo com **Erro**, a OP para exclusão e a ação "Produzir 800"; depois da exclusão, o Reprocessar altera o pedido |
+| OP de 1.000 encerrada pelo PCP com 300 produzidas e arquivo de 800 reprocessado | Pedido alterado para 800; arquivo **Integrado**; no Resultado, como informação, a OP encerrada e a ação "Produzir mais 500 em OP nova" |
+| OP já encerrada quando o arquivo chega (1.000 produzidas), arquivo com 800 e depois com 1.200 | Pedido alterado, sem erro; no Resultado, como informação, "Manter 200 em estoque excedente" e, depois, "Produzir mais 200 em OP nova" |
+| OP nova aberta antes do reprocessamento | Arquivo com **Erro** de novo, com a OP nova para exclusão |
+| Arquivo com informação ao PCP | **Sim** na coluna Inf. PCP, e o arquivo aparece no filtro **Informação ao PCP**, também quando está com **Erro** por outro grupo; arquivo sem informação ao PCP fica em branco e fora do filtro; a marcação continua depois de um novo processamento |
+| Informação tratada | A coluna Inf. PCP passa a **Tratada**, o arquivo sai do filtro **Informação ao PCP**, o status não muda, e o Resultado registra quem tratou; num arquivo sem informação ao PCP, a opção mostra "Somente arquivos com informação ao PCP podem ser marcados como tratados"; o reprocessamento que registra informação nova marca o arquivo de novo |
+| Desfazer informação tratada | No arquivo tratado, a coluna Inf. PCP volta a **Sim**, o arquivo volta ao filtro **Informação ao PCP**, o status não muda, e o Resultado registra quem desfez; o arquivo pode ser tratado de novo; num arquivo que não está com **Tratada**, a opção mostra "Somente informações ao PCP já tratadas podem ser desfeitas"; também com um usuário do grupo do EDI |
+| OP com 280 peças boas e 20 de perda e arquivo de 800 | Arquivo com **Erro**, Qtd. produzida 280 e a ação "Encerrar a OP e produzir mais 520 em OP nova" |
+| Item com uma OP encerrada com 300 e a OP nova de 500 em aberto, com 200 produzidas, e arquivo com 900 | O Resultado lista só a OP de 500, para encerramento, com Qtd. da OP 800, Qtd. produzida 500 e a ação "Encerrar a OP e produzir mais 400 em OP nova" (seção 6.9) |
 | Item com 400 de 1.040 peças faturadas e arquivo com 980 para a mesma data | Item alterado para 980, com 580 a entregar, e histórico com variação de -60 |
 | O mesmo item com arquivo de 300 peças | Arquivo com **Erro**, com a quantidade faturada (400) na mensagem; nada do grupo gravado |
+| Item com as 1.040 peças faturadas e arquivo com 1.200 para a mesma data | Item alterado para 1.200, com 160 a entregar, e histórico com variação de 160 (`MV_ALTPED` = `S`) |
 | Item eliminado por resíduo e a mesma data de novo no arquivo | O item eliminado não é alterado; a entrega gera pedido novo |
+| Entrega zerada de um item de pedido com saldo, sem OP | Pedido sem alteração; arquivo **Integrado**, com a informação do cancelamento ("OP vinculada: nenhuma"), **Sim** na coluna Inf. PCP e no filtro **Informação ao PCP** |
+| A mesma entrega zerada, com a OP em aberto (300 produzidas) e depois encerrada | Sem erro; a informação traz a OP em aberto e, depois, a OP encerrada, com a quantidade da OP e a produzida; a OP não muda |
+| Entrega zerada e outra entrega com quantidade diferente no mesmo arquivo | A outra entrega altera o pedido normalmente; a informação do cancelamento vem depois da alteração |
+| Entrega zerada de item sem amarração Produto x Cliente | Arquivo com **Erro**, sem a informação do cancelamento; depois da correção, o Reprocessar grava a informação |
+| Entrega zerada de item com 400 de 1.040 peças faturadas / com as 1.040 faturadas | Informação com Qtd. faturada 400 e marcação / observação "já faturado por completo", sem marcação |
+| A mesma entrega zerada em dois arquivos seguidos, com o saldo ainda não eliminado | Os dois arquivos registram a informação e ficam marcados |
+| Entrega zerada depois da eliminação do saldo do item | Observação "sem pedido", sem marcação |
 | Dois pedidos da integração para o mesmo cliente, produto e data | Arquivo com **Erro**, com os dois pedidos na mensagem |
 | Pedido incluído manualmente com o mesmo cliente, produto e data | O pedido manual não é alterado; a linha gera pedido novo |
 | DELJIT com outra quantidade para uma data de um pedido do DELFOR e outra data sem par | O item do pedido do DELFOR é alterado e continua com Tipo EDI DELFOR; nenhum pedido novo para essa data; a data sem par gera pedido novo, com Tipo EDI DELJIT |
@@ -1019,14 +1373,46 @@ Os cenários completos (TEST-001 a TEST-051) estão na seção 6 do plano de imp
 - **PEND-035** — Reprocessamento de arquivo antigo: aviso antes da confirmação (seção 6.8, Tela 3).
 - **PEND-033** — Entregas que a integração não altera como as demais: dois pedidos para a mesma entrega dão erro, e a Evog ajusta o pedido manualmente; na entrega já faturada, a quantidade do arquivo é o total da entrega (no exemplo, o pedido passa a 980); a entrega com resíduo eliminado gera pedido novo (seção 6.9).
 
-**Definições de negócio em aberto.** As PEND-030 e PEND-031 vieram da análise do cancelamento de entregas na documentação da MGR e nos exemplos da Evog:
+**Definição de 21/12/2026** (já incorporada a esta versão): com Ordem de Produção em aberto vinculada ao item alterado, o arquivo não é processado, o pedido não é alterado, e o monitor informa que é necessário excluir a OP, com a quantidade da OP, a do novo EDI, a já produzida e a ação do PCP, conforme o quadro recebido (seção 6.9). Depois da exclusão, o arquivo é reprocessado. Essa definição abriu as PEND-036 e PEND-037, respondidas no mesmo dia.
 
-| Ref. | Pendência | Proposta |
+**Respondidas em 21/12/2026** (já incorporadas a esta versão):
+
+- **PEND-036** — OP que já tem produção: a OP encerrada libera o reprocessamento, como a excluída. Sem produção, o PCP exclui a OP, e a ação é "Produzir" a quantidade nova (no exemplo, "Produzir 800"). Com produção menor que a quantidade nova, o PCP encerra a OP, o arquivo é reprocessado, e o PCP abre uma OP nova com o que falta ("Encerrar a OP e produzir mais 500 em OP nova"). A abertura, a exclusão e o encerramento de OPs são de responsabilidade do PCP da Evog e não são feitos automaticamente pela integração (seções 3 e 6.9).
+- **PEND-037** — OP já encerrada quando o arquivo chega: o pedido é alterado, sem erro, e o Resultado registra, como informação, a OP encerrada, as quantidades e a ação do PCP (seção 6.9). Para manter as mesmas palavras do erro, a falta de produção aparece como "Produzir mais 200 em OP nova"; a proposta aceita dizia "em OP complementar" (troca confirmada em 22/12/2026).
+
+**Respondidas em 22/12/2026** (já incorporadas a esta versão):
+
+- **PEND-038** — Como o PCP fica sabendo da informação de OP encerrada: aceita a marcação no monitor. O arquivo com informação ao PCP fica com **Sim** na coluna **Inf. PCP** e aparece no filtro pronto **Informação ao PCP**; o status não muda (seções 6.8 e 6.9). O PCP confere esse filtro na rotina diária (seção 7).
+- **Confirmações** — a produção que falta aparece sempre como "OP nova"; a OP em aberto sem produção apontada vai para exclusão, e a com produção, para encerramento; quando a OP em aberto não tem produção, a ação começa por "Excluir", mesmo que outra OP do item, já encerrada, tenha produção; OP encerrada com a produção igual à quantidade nova não gera informação; e a ordem no PCP: excluir ou encerrar a OP, reprocessar o arquivo e só depois abrir a OP nova (seção 6.9).
+
+- **Marcação no monitor** — aceita a opção **Informação tratada**: depois de seguir a ação, o PCP marca a informação como tratada, e o arquivo sai do filtro **Informação ao PCP**; o Resultado registra quem tratou, com data e hora. Se um reprocessamento registrar informação nova, o arquivo é marcado de novo. Confirmado também que a marcação vale em qualquer status: o arquivo com **Erro** em um grupo e informação ao PCP em outro aparece nos filtros **Erro** e **Informação ao PCP**. Só os arquivos com **Erro** podem ser reprocessados; o arquivo **Integrado** não é processado de novo (seções 6.8, 6.9 e 7).
+
+- **Regras da OP e da entrega faturada** — confirmadas: com mais de uma OP no item, a ação usa os totais do item (a OP encerrada conta pelo que produziu); a OP em aberto impede só o grupo (cliente + pedido do cliente) que a tem, e os outros grupos do arquivo seguem; a quantidade da OP é a atual, e a perda não conta como produzida; o arquivo com menos do que o faturado deixa o grupo com erro, e a Evog confere a entrega com o cliente; a entrega com faturamento também passa pela verificação de OP. Definido o parâmetro `MV_ALTPED` = `S`: a entrega faturada por completo que volta com quantidade maior altera o item, que volta a ter saldo a entregar (seções 4, 6.9, 14 e 16).
+
+- **PEND-031** — Linha com quantidade zero: é o cancelamento da entrega. A integração verifica se existe Pedido de Venda, a OP vinculada e a quantidade produzida, se houver, e informa no monitor; sem pedido, ignora a linha e registra uma observação (seção 6.11).
+
+- **Regras da entrega cancelada** — confirmadas as seis regras (seção 6.11). No exemplo do item 02 do pedido 000119, com 480 peças e a OP de 480 em aberto com 150 produzidas:
+  - a integração só informa: o pedido continua com 480 peças, e a OP continua em aberto, até a Evog eliminar o saldo e o PCP encerrar a OP;
+  - a informação mostra a quantidade do pedido (480), a faturada (0), a OP, a quantidade da OP (480) e a produzida (150), sem uma ação calculada;
+  - só a entrega com pedido com saldo a entregar marca o arquivo na coluna **Inf. PCP**; sem pedido ou com o item já faturado por completo, só uma observação;
+  - o arquivo só com entregas zeradas, como o `GM PED.txt`, fica **Integrado**, e o **Desconsiderado** fica só para o arquivo de atraso;
+  - a entrega zerada sem amarração Produto x Cliente deixa o grupo com **Erro**; dois pedidos ou OP em aberto não geram erro, e cada pedido recebe a sua informação;
+  - a informação se repete em cada arquivo que trouxer a entrega zerada enquanto o pedido tiver saldo; depois da eliminação do saldo, só a observação.
+
+- **Opção Informação tratada** — confirmado que todos os usuários do monitor (grupo do EDI e grupo do PCP) podem usar a opção, com o nome de quem tratou no Resultado, e que a informação tratada continua no Resultado, para consulta em **Visualizar**. Deve ser possível desfazer: nova opção **Desfazer informação tratada**, que devolve o arquivo ao filtro **Informação ao PCP** (seção 6.8, Tela 6).
+
+- **PEND-030** — Entrega cancelada pela montadora que só deixa de vir no arquivo: mantida a regra. A integração não identifica nem cancela essas entregas, e a Evog elimina o pedido da entrega cancelada pelo processo normal (seções 6.11 e 16). A decisão não depende mais da confirmação da MGR sobre o layout 5.1.
+
+**Para confirmar** (regras adotadas nesta versão para a opção Desfazer informação tratada; não impedem o desenvolvimento). Nos exemplos, o PCP marcou por engano a informação do `PED26415.TXT` como tratada antes de abrir a OP nova de 200 peças:
+
+| Situação | Exemplo | Regra adotada |
 |---|---|---|
-| PEND-030 | **Cancelamento de entrega pela montadora.** O layout 5.1 não tem campo nem código de cancelamento. Segundo a planilha de detalhamento do layout 5.3 da MGR, a entrega cancelada simplesmente deixa de vir no arquivo seguinte, sem nenhuma indicação. Como a integração só altera as entregas que vêm no arquivo, o pedido da entrega cancelada continua em aberto no Protheus (seção 16). Falta a MGR confirmar que a regra vale também para o layout 5.1. | Manter a regra atual: a integração não identifica nem cancela entregas, e a Evog elimina o pedido da entrega cancelada pelo processo normal. Se a MGR informar que o layout 5.1 traz alguma indicação de cancelamento, avaliar o tratamento na geração dos pedidos |
-| PEND-031 | **Linha com quantidade zero no DELJIT da GM.** O exemplo `GM PED.txt` traz uma única linha, de 11/12/2026, com quantidade zero. A documentação da MGR não diz se a linha zerada significa o cancelamento de uma entrega pedida antes ou só que não há demanda naquela data. Hoje a linha zerada é ignorada, e o arquivo que só tem linhas zeradas fica **Desconsiderado**. Com a alteração de pedidos, a linha zerada também poderia ser lida como alteração da quantidade do pedido para zero; hoje ela continua ignorada, e o pedido fica com a quantidade anterior. | Manter a regra atual (linha zerada ignorada). Se a MGR ou a Evog confirmarem que a linha zerada é cancelamento, alternativa a avaliar: registrar no **Resultado** do arquivo os itens e as datas zerados, para a Evog eliminar esses pedidos manualmente. O cancelamento automático continua fora do escopo |
+| Como saber quais arquivos já foram tratados | Na lista sem filtro, o `PED26415.TXT` depois da opção Informação tratada | A coluna Inf. PCP mostra **Tratada**, e não fica mais em branco. O filtro **Informação ao PCP** continua só com os arquivos com **Sim** |
+| Quem pode desfazer e quando | A Ana, do PCP, ou o usuário do EDI percebe o engano dois dias depois | Os mesmos usuários da Informação tratada (todos os usuários do monitor), a qualquer momento e em qualquer status, só nos arquivos com **Tratada**. O arquivo volta para **Sim** e para o filtro, o status não muda, e o Resultado registra quem desfez, com data e hora. O arquivo pode ser tratado e desfeito de novo quantas vezes for preciso |
 
-**Ações da Evog**, previstas depois da aprovação desta documentação:
+**Decisão esperada:** confirmar as duas regras ou indicar outra, por exemplo, deixar o desfazer só para o grupo do PCP ou só para quem marcou a informação como tratada.
+
+**Ações da Evog** (PEND-010, em aberto), previstas depois da aprovação desta documentação:
 
 - Usuário, senha e identificação (`version`) da MGRNET.
 - Teste da API com o formato real das respostas, de preferência com um DELJIT e um DELFOR.
@@ -1037,15 +1423,17 @@ A consulta à MGRNET sobre receber só DELJIT deixou de ser necessária: o DELFO
 
 ## 19. Principais decisões registradas
 
-O histórico completo (DEF-001 a DEF-048) está no plano de implementação, seção "Revisões".
+O histórico completo (DEF-001 a DEF-059) está no plano de implementação, seção "Revisões".
 
 | Tema | Decisão | Ref. |
 |---|---|---|
 | Fluxo geral | Verificar novos arquivos → baixar → marcar como recebido → processar → gerar Pedido de Venda | DEF-001, DEF-028 |
 | Tipo de programação | DELJIT e DELFOR geram pedido, com as mesmas regras e as mesmas posições do layout; atraso é desconsiderado | DEF-039 (substitui a DEF-016), DEF-026 |
-| Quantidade | Coluna Quantidade (campo 29); linha zerada é ignorada | DEF-003, DEF-017 |
-| Novo arquivo | Altera a quantidade do pedido gerado pela integração com o mesmo cliente, produto e data, salvo OP vinculada, seja o arquivo DELFOR ou DELJIT; qualquer diferença (outra data, por exemplo) gera pedido novo; pedidos manuais não são alterados | DEF-041 (substitui a DEF-004), DEF-043, DEF-036 |
-| Ordem de Produção | Verificada no pedido + item que seria alterado, só quando a quantidade muda | DEF-041, DEF-045 |
+| Quantidade | Coluna Quantidade (campo 29) | DEF-003 |
+| Entrega cancelada | A linha com quantidade zero é o cancelamento da entrega: a integração não altera o pedido e informa no monitor o pedido, a OP vinculada e a quantidade produzida, marcando o arquivo (Inf. PCP), até a Evog eliminar o saldo e o PCP tratar a OP; sem pedido ou com o item já faturado por completo, só uma observação. O arquivo só com entregas zeradas fica Integrado | DEF-056 (substitui a DEF-017), DEF-057 |
+| Entrega que deixa de vir no arquivo | A integração não identifica nem cancela a entrega que o cliente deixa de mandar, sem indicação; a Evog elimina o pedido pelo processo normal | DEF-059 |
+| Novo arquivo | Altera a quantidade do pedido gerado pela integração com o mesmo cliente, produto e data, salvo OP em aberto, seja o arquivo DELFOR ou DELJIT; qualquer diferença (outra data, por exemplo) gera pedido novo; pedidos manuais não são alterados | DEF-041 (substitui a DEF-004), DEF-043, DEF-036 |
+| Ordem de Produção | Verificada no pedido + item que seria alterado, só quando a quantidade muda. Só a OP em aberto impede a alteração: o pedido não é alterado, e o monitor mostra a OP a excluir (sem produção) ou a encerrar (com produção), a quantidade da OP, a do novo EDI, a produzida e a ação do PCP; o arquivo é reprocessado depois, e a OP nova é aberta pelo PCP depois do reprocessamento. OP já encerrada: o pedido é alterado, a ação vai como informação no Resultado, e o arquivo fica marcado no monitor (Inf. PCP). A ação usa os totais do item, a quantidade atual da OP e as peças boas, sem a perda. A integração não mexe nas OPs | DEF-041, DEF-045, DEF-049 a DEF-053, DEF-055 |
 | Cliente | COMCODE no campo **Cod.Cli EDI**; um cliente/loja por COMCODE | DEF-007, DEF-011, DEF-037 |
 | Filial produtora | Empresa + filial no campo **Emp/Fil Prod**; um cliente, uma filial | DEF-008, DEF-013, DEF-032 |
 | Produto | Amarração Produto x Cliente (SA7); ano do modelo desconsiderado | DEF-010, DEF-012 |
@@ -1058,9 +1446,9 @@ O histórico completo (DEF-001 a DEF-048) está no plano de implementação, se�
 | Empresas | Importação num grupo por vez, na `01`/`01`; tabelas da integração compartilhadas | DEF-018, DEF-022, DEF-029 |
 | Erros | Só no monitor; reprocessamento manual; Schedules a cada 15 minutos; 3 tentativas por chamada | DEF-033, DEF-038 |
 | Reprocessar arquivo antigo | Aviso antes da confirmação quando já há arquivo mais recente do mesmo remetente integrado; o usuário decide | DEF-047 |
-| Entregas que não são alteradas como as demais | Dois pedidos para a mesma entrega: erro e ajuste manual; entrega faturada: a quantidade do arquivo é o total da entrega; resíduo eliminado: pedido novo | DEF-048 |
+| Entregas que não são alteradas como as demais | Dois pedidos para a mesma entrega: erro e ajuste manual; entrega faturada: a quantidade do arquivo é o total da entrega, menos que o faturado dá erro, e a entrega faturada por completo volta a ter saldo (`MV_ALTPED` = `S`); resíduo eliminado: pedido novo | DEF-048, DEF-055 |
 | Cadastros | Cadastros corretos são requisito; demais campos do pedido seguem o cadastro | DEF-030, DEF-035 |
-| Monitor | Protótipo de tela em texto, com campos, operações e status (seção 6.8), para a próxima revisão da MIT044 | DEF-040 |
+| Monitor | Protótipo de tela em texto, com campos, operações e status (seção 6.8), para a próxima revisão da MIT044; coluna **Inf. PCP** e filtro pronto **Informação ao PCP** para os arquivos com informação ao PCP, até o PCP escolher **Informação tratada**, que pode ser desfeita (**Desfazer informação tratada**) | DEF-040, DEF-053, DEF-054, DEF-058 |
 | Histórico de alterações | Opção em Outras Ações da MATA410, com `FWBrowse` e a tabela ZZ5; protótipo de tela na seção 6.10, para a próxima revisão da MIT044. Inclui as alterações manuais de quantidade, com o nome do usuário | DEF-042, DEF-046 |
 
 ## 20. Glossário
@@ -1081,16 +1469,25 @@ O histórico completo (DEF-001 a DEF-048) está no plano de implementação, se�
 | Empresa/filial produtora | Empresa/filial onde o pedido do cliente é gerado (`A1_ZFILPRD`) |
 | TES Inteligente | Recurso do Protheus que define a TES pelas regras cadastradas (operação, cliente e produto) |
 | Pedido EDI | Pedido de Venda gerado pela integração (campo **ID EDI MGR** preenchido). Só ele pode ser alterado pelos arquivos seguintes |
-| OP | Ordem de Produção (tabela SC2). A OP vinculada a um item do pedido impede a alteração da quantidade desse item pela integração |
+| OP | Ordem de Produção (tabela SC2). A OP em aberto vinculada a um item do pedido impede a alteração da quantidade desse item pela integração |
+| OP em aberto | OP que não foi excluída nem encerrada. No Protheus, a OP é encerrada no apontamento de toda a produção ou pela opção de encerramento; a OP que já tem produção não pode ser excluída, só encerrada |
+| OP complementar | Termo do quadro recebido: OP adicional para a quantidade que passa da OP original. No monitor, a produção que falta vai sempre para uma OP nova |
+| OP nova | OP aberta manualmente pelo PCP, depois do reprocessamento, para a quantidade que falta produzir |
+| Ação do PCP | Orientação mostrada no monitor quando a OP em aberto impede a alteração do pedido, ou como informação quando o item só tem OP encerrada: produzir em OP nova, encerrar a OP ou manter a sobra em estoque (seção 6.9) |
+| Informação ao PCP | Bloco do Resultado com a OP encerrada, as quantidades e a ação do PCP, registrado quando o pedido é alterado e o item só tem OP encerrada, ou com o pedido, as OPs e a produção da entrega cancelada (seção 6.11); não muda o status do arquivo, que fica marcado na coluna Inf. PCP até a informação ser tratada |
+| Entrega cancelada | Entrega que vem no arquivo com quantidade zero. A integração não altera o pedido: informa no monitor o pedido, a OP vinculada e a quantidade produzida, ou só registra uma observação quando não há pedido com saldo (seção 6.11) |
+| Inf. PCP | Coluna da lista do monitor: **Sim** no arquivo que tem informação ao PCP ainda não tratada e **Tratada** depois da opção Informação tratada, em qualquer status; o filtro pronto **Informação ao PCP** mostra só os arquivos com Sim |
+| Informação tratada | Opção do monitor com que o PCP indica que seguiu a ação da informação ao PCP: troca a marcação Inf. PCP por Tratada e registra no Resultado quem tratou |
+| Desfazer informação tratada | Opção do monitor que volta a marcação Inf. PCP de Tratada para Sim, quando a informação foi marcada como tratada por engano; registra no Resultado quem desfez |
 | Histórico de alterações | Registro de cada alteração de quantidade num pedido da integração, feita pela integração ou manualmente na MATA410 (tabela ZZ5), consultado na MATA410 |
 | Tipo EDI | Campo do pedido que mostra se ele foi gerado por um DELFOR ou por um DELJIT |
 
 ## 21. Referências
 
-- `Docs/feature-integracao-mgr-1.md` — plano de implementação (v1.10), com requisitos, tarefas, testes e histórico de decisões.
+- `Docs/feature-integracao-mgr-1.md` — plano de implementação (v1.18), com requisitos, tarefas, testes e histórico de decisões.
 - `Docs/MGRNET_APIs_Recepcao_Envio_de_Arquivos_v01.pdf` — contrato das APIs da MGRNET.
 - `Docs/Layouts_Completo_Jun2026v1.pdf` — layouts da MGRNET (seção 5.1).
-- `Docs/Layouts_Jan2024v1 - 5.3 - Planilha - Detalhamento - DELJIT^MDELFOR LIQ.xlsx` — detalhamento do layout 5.3 enviado pela MGR, com a orientação sobre cancelamento de entregas (aba "Estrutura - Detalhes"; PEND-030).
+- `Docs/Layouts_Jan2024v1 - 5.3 - Planilha - Detalhamento - DELJIT^MDELFOR LIQ.xlsx` — detalhamento do layout 5.3 enviado pela MGR, com a orientação sobre cancelamento de entregas (aba "Estrutura - Detalhes"; PEND-030, respondida em 22/12/2026).
 - `Docs/GM PED.txt` e `Docs/GM PEM.txt` — exemplos reais do layout 5.1 (DELJIT e DELFOR).
 - `Docs/PED26344 - 72671.pdf` — visualização de uma programação diária na MGRNET.
 - `Docs/Fluxo.drawio` e `Docs/Fluxo.drawio.png` — fluxo geral da integração.
@@ -1104,3 +1501,11 @@ O histórico completo (DEF-001 a DEF-048) está no plano de implementação, se�
 | 1.2 | 19/12/2026 | Alteração dos pedidos gerados pela integração com o mesmo cliente, produto e data, salvo Ordem de Produção vinculada (seção 6.9, DEF-041); histórico de alterações do pedido na MATA410, com `FWBrowse` e a tabela ZZ5 (protótipo na seção 6.10, DEF-042); pendências PEND-032 a PEND-035; PEND-028 reduzida às datas diferentes entre DELFOR e DELJIT. Base: plano v1.8 |
 | 1.3 | 20/12/2026 | Respostas de 20/12/2026: mesma data, produto e cliente em arquivos diferentes altera o pedido, e qualquer diferença gera pedido novo (PEND-028, DEF-043); novo campo Tipo EDI no pedido (PEND-029, DEF-044); OP verificada no pedido + item (PEND-032, DEF-045); alterações manuais de quantidade no histórico, com os pontos de entrada `M410AGRV` e `M410STTS` (PEND-034, DEF-046); aviso no Reprocessar de arquivo antigo (PEND-035, DEF-047). PEND-033 reescrita com exemplos. Base: plano v1.9 |
 | 1.4 | 20/12/2026 | Resposta da PEND-033 (DEF-048): dois pedidos da integração para a mesma entrega dão erro, e a Evog ajusta manualmente; na entrega já faturada, a quantidade do arquivo é o total da entrega (premissa P-16); entrega com resíduo eliminado gera pedido novo. Novos cenários de teste e mensagem de quantidade menor que a faturada. Base: plano v1.10 |
+| 1.5 | 21/12/2026 | Alteração de pedido com OP em aberto (DEF-049): o arquivo não é processado, o pedido não é alterado, e o monitor informa que é necessário excluir a OP, com a OP, a quantidade da OP, a do novo EDI, a já produzida e a ação do PCP, conforme o quadro recebido (seção 6.9; protótipo na seção 6.8). Só a OP em aberto impede a alteração: a OP encerrada deixa de impedir. Novas pendências PEND-036 (OP que já tem produção não pode ser excluída) e PEND-037 (OP já encerrada quando o arquivo chega). Base: plano v1.11 |
+| 1.6 | 21/12/2026 | Respostas de 21/12/2026: a OP que já tem produção é encerrada, e não excluída, e a OP encerrada libera o reprocessamento; sem produção, a ação é "Produzir" a quantidade nova; com produção menor que a nova, o PCP encerra a OP, reprocessa o arquivo e abre uma OP nova com o que falta (PEND-036, DEF-050); a OP já encerrada quando o arquivo chega gera informação ao PCP no Resultado, sem erro (PEND-037, DEF-051). Abertura, exclusão e encerramento de OPs ficam com o PCP, sem automação. Protótipo da seção 6.8 com a OP para encerramento e um exemplo de informação ao PCP. Nova pendência PEND-038 (informação ao PCP em arquivo integrado). Base: plano v1.12 |
+| 1.7 | 22/12/2026 | Respostas de 22/12/2026: confirmadas a "OP nova", as regras de exclusão e encerramento da OP em aberto e a ordem no PCP (DEF-052); aceita a PEND-038 (DEF-053): novo campo **Inf. PCP** (`ZZ0_INFPCP`), coluna na lista e filtro pronto **Informação ao PCP** no monitor, sem mudar o status. Protótipo da seção 6.8 com a nova coluna, o novo filtro, a lista filtrada e o campo na pasta Arquivo; rotina diária do PCP (seção 7); monitor no menu do PCP (seções 11 e 14). Novas regras a confirmar na seção 18 (marcação não retirada; marcação em qualquer status). Base: plano v1.13 |
+| 1.8 | 22/12/2026 | Resposta de 22/12/2026 às regras da marcação (DEF-054): nova opção **Informação tratada** no monitor, com que o PCP retira a marcação depois de seguir a ação; o Resultado registra quem tratou, e o reprocessamento com informação nova marca o arquivo de novo; confirmada a marcação em qualquer status. Protótipo da seção 6.8 com o novo botão, a Tela 5 e o Resultado depois da opção; rotina diária do PCP (seção 7) sem conferência por data. Novas regras a confirmar na seção 18 (quem pode usar a opção; sem desfazer). Base: plano v1.14 |
+| 1.9 | 22/12/2026 | Respostas de 22/12/2026 (DEF-055): confirmadas as regras de OP com mais de uma OP no item (totais do item), do bloqueio só do grupo com OP em aberto e da quantidade da OP (atual, sem contar a perda como produzida), com exemplos na seção 6.9; confirmados o erro da entrega com menos que o faturado, em que a Evog confere a entrega com o cliente, e a verificação de OP na entrega com faturamento; definido o parâmetro `MV_ALTPED` = `S` (nova premissa P-17): a entrega faturada por completo que volta com quantidade maior altera o item. Atualizadas as seções 6.6, 6.9, 14 (conferência do parâmetro), 16 (dois pontos novos), 17, 18 e 19. Base: plano v1.15 |
+| 1.10 | 22/12/2026 | Resposta da PEND-031 (DEF-056): a entrega com quantidade zero é o cancelamento da entrega; a integração não altera o pedido e informa no monitor o pedido, a OP vinculada e a quantidade produzida, marcando o arquivo na coluna Inf. PCP; sem pedido, ignora a linha e registra uma observação (nova seção 6.11 e premissa P-18). O arquivo só com entregas zeradas, como o `GM PED.txt`, fica **Integrado**, e o **Desconsiderado** fica só para o atraso. Protótipo da seção 6.8 com o `GM PED.txt` integrado, um segundo arquivo no filtro Informação ao PCP e os exemplos de entrega cancelada na pasta Resultado. Atualizadas as seções 1 a 4, 6.2, 6.4 a 6.6, 7, 9.1, 16, 17, 19 e 20. Novas regras a confirmar na seção 18. Base: plano v1.16 |
+| 1.11 | 22/12/2026 | Confirmadas em 22/12/2026 as seis regras da entrega cancelada (DEF-057): a integração só informa, sem ação calculada; só a entrega com pedido com saldo marca o arquivo; o arquivo só com entregas zeradas fica **Integrado**; a falta de amarração Produto x Cliente é erro do grupo; a informação se repete enquanto o pedido tiver saldo. Atualizadas as seções 6.11, 18 (regras passadas para as respondidas) e 19. Base: plano v1.17 |
+| 1.12 | 22/12/2026 | Respostas de 22/12/2026: confirmado que todos os usuários do monitor podem usar a opção **Informação tratada**, e aceita uma opção para desfazer (DEF-058): nova opção **Desfazer informação tratada**, e a coluna Inf. PCP passa a mostrar **Tratada** no arquivo tratado. Mantida a regra da entrega que deixa de vir no arquivo: a integração não a trata, e a Evog elimina o pedido pelo processo normal (PEND-030, DEF-059). Protótipo da seção 6.8 com a lista mostrando Tratada e a nova Tela 6. Atualizadas as seções 3, 6.5, 6.11, 7, 9.1, 11 e 16 a 21. Novas regras a confirmar na seção 18. Base: plano v1.18 |

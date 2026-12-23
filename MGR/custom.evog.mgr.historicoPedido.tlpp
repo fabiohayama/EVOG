@@ -1,0 +1,135 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "fwbrowse.ch"
+#include "tlpp-core.th"
+
+#define MGR_TITULO_HIST "Histórico de alterações"
+
+/*/{Protheus.doc} menuHistoricoMGR
+	Acrescenta a opção Histórico de alterações em Outras Ações da MATA410 (REQ-022).
+	Chamado pelo ponto de entrada MA410MNU, com o aRotina private da MATA410 em uso.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function menuHistoricoMGR()
+	if type( "aRotina" ) == "A"
+		aAdd( aRotina, { MGR_TITULO_HIST, "U_historicoPedidoMGR", 0, 2, 0, Nil } )
+	endif
+return
+
+/*/{Protheus.doc} historicoPedidoMGR
+	Histórico de alterações do Pedido de Venda posicionado (REQ-022, DEF-042; protótipo na
+	seção 6.10 da documentação funcional): cabeçalho do pedido e lista das alterações da
+	ZZ5 em FWBrowse, da mais recente para a mais antiga. Somente consulta.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function historicoPedidoMGR()
+	local aAreaX		:= fwGetArea()									as array
+	local aAreaSA1		:= SA1->( fwGetArea() )							as array
+	local aDados		:= {}											as array
+	local aSize			:= FWGetDialogSize( oMainWnd )					as array
+	local cPedido		:= SC5->C5_NUM									as character
+	local cCliente		:= ""											as character
+	local nAltura		:= 0											as numeric
+	local nLargura		:= 0											as numeric
+	local nTopo			:= 0											as numeric
+	local nEsquerda		:= 0											as numeric
+	local oDlg			:= nil											as object
+	local oLayer		:= nil											as object
+	local oPnlCab		:= nil											as object
+	local oPnlLista		:= nil											as object
+	local oPnlBotao		:= nil											as object
+	local oBrowse		:= nil											as object
+	local oColuna		:= nil
+	local oFonte		:= TFont():New( "Arial", , -12, , .T. )			as object
+
+	if empty( SC5->C5_ZIDZZ0 )
+		FWAlertInfo( "O pedido " + cPedido + " não foi gerado pela integração EDI e não tem histórico de alterações.", MGR_TITULO_HIST )
+		return
+	endif
+
+	aDados := TabelaZZ5MGR():lista( cPedido )
+
+	if len( aDados ) == 0
+		FWAlertInfo( "O pedido " + cPedido + " não tem alterações registradas.", MGR_TITULO_HIST )
+		return
+	endif
+
+	cCliente := allTrim( SC5->C5_CLIENTE ) + "/" + allTrim( SC5->C5_LOJACLI ) + " - " + ;
+		allTrim( posicione( "SA1", 1, FWxFilial( "SA1" ) + SC5->C5_CLIENTE + SC5->C5_LOJACLI, "A1_NOME" ) )
+
+	// Cerca de metade da tela, centralizada (FWGetDialogSize)
+	nAltura		:= int( ( aSize[ 3 ] - aSize[ 1 ] ) * 0.7 )
+	nLargura	:= int( ( aSize[ 4 ] - aSize[ 2 ] ) * 0.7 )
+	nTopo		:= aSize[ 1 ] + int( ( ( aSize[ 3 ] - aSize[ 1 ] ) - nAltura ) / 2 )
+	nEsquerda	:= aSize[ 2 ] + int( ( ( aSize[ 4 ] - aSize[ 2 ] ) - nLargura ) / 2 )
+
+	DEFINE MSDIALOG oDlg TITLE MGR_TITULO_HIST + " do Pedido de Venda" FROM nTopo, nEsquerda TO nTopo + nAltura, nEsquerda + nLargura PIXEL
+
+	oLayer := FWLayer():New()
+	oLayer:Init( oDlg, .F., .T. )
+
+	oLayer:AddLine( "CAB"	, 20, .F. )
+	oLayer:AddCollumn( "ALL", 100, .F., "CAB" )
+
+	oLayer:AddLine( "LISTA"	, 70, .F. )
+	oLayer:AddCollumn( "ALL", 100, .F., "LISTA" )
+
+	oLayer:AddLine( "BOTAO"	, 10, .F. )
+	oLayer:AddCollumn( "ALL", 100, .F., "BOTAO" )
+
+	oPnlCab		:= oLayer:GetColPanel( "ALL", "CAB" )
+	oPnlLista	:= oLayer:GetColPanel( "ALL", "LISTA" )
+	oPnlBotao	:= oLayer:GetColPanel( "ALL", "BOTAO" )
+
+	// Cabeçalho do pedido (somente leitura)
+	TSay():New( 04, 05	, { || "Pedido: " + cPedido }											, oPnlCab, , oFonte, , , , .T., , , 150, 12 )
+	TSay():New( 04, 160	, { || "Emissão: " + DToC( SC5->C5_EMISSAO ) }							, oPnlCab, , oFonte, , , , .T., , , 150, 12 )
+	TSay():New( 18, 05	, { || "Cliente: " + cCliente }											, oPnlCab, , oFonte, , , , .T., , , 400, 12 )
+	TSay():New( 32, 05	, { || "Pedido EDI: " + allTrim( SC5->C5_ZPEDIDO ) }					, oPnlCab, , oFonte, , , , .T., , , 300, 12 )
+
+	// Lista das alterações (ZZ5)
+	oBrowse := FWBrowse():New()
+	oBrowse:SetOwner( oPnlLista )
+	oBrowse:SetDescription( MGR_TITULO_HIST )
+	oBrowse:SetDataArray()
+	oBrowse:SetArray( aDados )
+	oBrowse:DisableConfig()
+	oBrowse:DisableReport()
+	oBrowse:SetProfileID( "MGRZZ5" )
+
+	// aDados: { data, hora, item, produto, entrega, qtd anterior, variação, saldo final, responsável }
+	ADD COLUMN oColuna DATA { || DToC( aDados[ oBrowse:At() ][ 1 ] ) + " " + left( aDados[ oBrowse:At() ][ 2 ], 5 ) }	TITLE "Data e Hora"		SIZE 16 OF oBrowse
+	ADD COLUMN oColuna DATA { || aDados[ oBrowse:At() ][ 3 ] + "/" + aDados[ oBrowse:At() ][ 4 ] }					TITLE "Item / SKU"		SIZE 20 OF oBrowse
+	ADD COLUMN oColuna DATA { || DToC( aDados[ oBrowse:At() ][ 5 ] ) }												TITLE "Dt Entrega"		SIZE 10 OF oBrowse
+	ADD COLUMN oColuna DATA { || u_qtdMGR( aDados[ oBrowse:At() ][ 6 ] ) }											TITLE "Qtd. Anterior"	SIZE 14 OF oBrowse
+	ADD COLUMN oColuna DATA { || variacao( aDados[ oBrowse:At() ][ 7 ] ) }											TITLE "Variação"		SIZE 14 OF oBrowse
+	ADD COLUMN oColuna DATA { || u_qtdMGR( aDados[ oBrowse:At() ][ 8 ] ) }											TITLE "Saldo Final"		SIZE 14 OF oBrowse
+	ADD COLUMN oColuna DATA { || aDados[ oBrowse:At() ][ 9 ] }														TITLE "Responsável"		SIZE 30 OF oBrowse
+
+	oBrowse:Activate()
+
+	TButton():New( 3, 5, "Fechar", oPnlBotao, { || oDlg:End() }, 50, 14, , , , .T. )
+
+	ACTIVATE MSDIALOG oDlg CENTERED
+
+	fwRestArea( aAreaSA1 )
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} variacao
+	Variação com sinal (ex.: +20, -2).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nVariacao, numeric, variação da quantidade
+	@return character, variação formatada
+/*/
+static function variacao( nVariacao as numeric ) as character
+return iif( nVariacao > 0, "+", "" ) + u_qtdMGR( nVariacao )

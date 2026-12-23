@@ -1,0 +1,451 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} TabelaZZ0MGR
+	Gravação e leitura das tabelas da integração MGRNET:
+	ZZ0 (Arquivos EDI MGRNET) e ZZ1 (Pedidos gerados EDI MGR).
+	As duas tabelas são compartilhadas (ZZ0_FILIAL/ZZ1_FILIAL em branco - DEF-018).
+	@type class
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+class TabelaZZ0MGR
+	static method existeGui( cGui as character )
+	static method incluiArquivo( jInfo as json, cBase64 as character )
+	static method gravaTexto( nRecno as numeric, cTexto as character )
+	static method gravaResultado( nRecno as numeric, cStatus as character, cMensagem as character, lInfPCP as logical )
+	static method trataInfPCP( nRecno as numeric, cDtHrProc as character, cUsuario as character )
+	static method desfazInfPCP( nRecno as numeric, cUsuario as character )
+	static method existePedido( cIdZZ0 as character, cCodCli as character, cPedCli as character )
+	static method incluiPedido( cIdZZ0 as character, cCodCli as character, cPedCli as character, cEmpPed as character, cFilPed as character, cPedido as character )
+	static method listaPedidos( cIdZZ0 as character )
+endclass
+
+/*/{Protheus.doc} existeGui
+	Procura o GUI na ZZ0 (índice 2: ZZ0_FILIAL+ZZ0_GUI) - REQ-004.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cGui, character, GUI do arquivo na MGRNET
+	@return numeric, Recno do registro ou 0 quando não existe
+/*/
+method existeGui( cGui as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ0	:= ZZ0->( fwGetArea() )	as array
+	local nRecno	:= 0					as numeric
+
+	if !empty( cGui )
+		DBSelectArea( "ZZ0" )
+		ZZ0->( DBSetOrder( 2 ) ) // ZZ0_FILIAL+ZZ0_GUI
+		if ZZ0->( MsSeek( FWxFilial( "ZZ0" ) + padR( allTrim( cGui ), getSX3Cache( "ZZ0_GUI", "X3_TAMANHO" ) ) ) )
+			nRecno := ZZ0->( Recno() )
+		endif
+	endif
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return nRecno
+
+/*/{Protheus.doc} incluiArquivo
+	Inclui o arquivo na ZZ0 com ZZ0_STATUS = "P" e confirma a gravação relendo o registro
+	(REQ-003 c). O tipo do arquivo (ZZ0_TPARQ) vem da posição 21 do conteúdo (DEF-026).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param jInfo, json, item do GetFileInfo (date, empresa, filename, gui, sender, size, subject)
+	@param cBase64, character, conteúdo do arquivo em base64 (body do GetFile)
+	@return character, ZZ0_ID gravado ou vazio quando a gravação não foi confirmada
+/*/
+method incluiArquivo( jInfo as json, cBase64 as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ0	:= ZZ0->( fwGetArea() )	as array
+	local cId		:= FWUUIDV4()			as character
+	local cGui		:= valorJson( jInfo, "gui" )
+	local cTexto	:= ""					as character
+	local cTpArq	:= ""					as character
+	local nRecno	:= 0					as numeric
+	local nTamanho	:= 0					as numeric
+	local xSize		:= nil
+
+	default cBase64 := ""
+
+	cBase64 := allTrim( cBase64 )
+
+	if empty( cBase64 )
+		fwRestArea( aAreaZZ0 )
+		fwRestArea( aAreaX )
+		return ""
+	endif
+
+	cTexto := decode64( cBase64 )
+
+	if valType( cTexto ) == "C" .and. len( cTexto ) >= 21
+		cTpArq := subStr( cTexto, 21, 1 )
+		if empty( cTpArq ) .or. !( cTpArq $ "123" )
+			cTpArq := ""
+		endif
+	endif
+
+	xSize := iif( valType( jInfo ) == "J", jInfo[ "size" ], nil )
+	if valType( xSize ) == "N"
+		nTamanho := xSize
+	elseif valType( xSize ) == "C"
+		nTamanho := val( xSize )
+	endif
+
+	DBSelectArea( "ZZ0" )
+
+	if recLock( "ZZ0", .T. )
+		ZZ0->ZZ0_FILIAL	:= FWxFilial( "ZZ0" )
+		ZZ0->ZZ0_ID		:= cId
+		ZZ0->ZZ0_DATA	:= sToD( left( valorJson( jInfo, "date" ), 8 ) )
+		ZZ0->ZZ0_EMPMGR	:= valorJson( jInfo, "empresa" )
+		ZZ0->ZZ0_ARQUIV	:= valorJson( jInfo, "filename" )
+		ZZ0->ZZ0_GUI	:= cGui
+		ZZ0->ZZ0_SENDER	:= valorJson( jInfo, "sender" )
+		ZZ0->ZZ0_TAMANH	:= nTamanho
+		ZZ0->ZZ0_ASSUNT	:= valorJson( jInfo, "subject" )
+		ZZ0->ZZ0_BASE64	:= cBase64
+		ZZ0->ZZ0_DATINC	:= Date()
+		ZZ0->ZZ0_HRINC	:= Time()
+		ZZ0->ZZ0_STATUS	:= "P"
+		ZZ0->ZZ0_TPARQ	:= cTpArq
+		ZZ0->( msUnlock() )
+
+		nRecno := ZZ0->( Recno() )
+	endif
+
+	// Confirmação da gravação: relê o registro gravado (REQ-003 c)
+	if nRecno > 0
+		ZZ0->( DBGoTo( nRecno ) )
+
+		if !( ZZ0->( Recno() ) == nRecno .and. allTrim( ZZ0->ZZ0_ID ) == cId .and. allTrim( ZZ0->ZZ0_GUI ) == allTrim( cGui ) .and. ;
+				len( allTrim( ZZ0->ZZ0_BASE64 ) ) == len( cBase64 ) )
+			cId := ""
+		endif
+	else
+		cId := ""
+	endif
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return cId
+
+/*/{Protheus.doc} gravaTexto
+	Grava o conteúdo decodificado em ZZ0_TEXTO.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nRecno, numeric, Recno da ZZ0
+	@param cTexto, character, conteúdo em texto
+	@return logical, .T. quando gravou
+/*/
+method gravaTexto( nRecno as numeric, cTexto as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ0	:= ZZ0->( fwGetArea() )	as array
+	local lOk		:= .F.					as logical
+
+	DBSelectArea( "ZZ0" )
+	ZZ0->( DBGoTo( nRecno ) )
+
+	if ZZ0->( Recno() ) == nRecno .and. recLock( "ZZ0", .F. )
+		ZZ0->ZZ0_TEXTO := cTexto
+		ZZ0->( msUnlock() )
+		lOk := .T.
+	endif
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return lOk
+
+/*/{Protheus.doc} gravaResultado
+	Grava o status do processamento, acrescenta a mensagem ao ZZ0_RESULT (REQ-013) e atualiza
+	a data e a hora do processamento. Com lInfPCP = .T., marca ZZ0_INFPCP = "S", também sobre
+	um "T" (DEF-053, DEF-058); nunca limpa uma marcação já gravada.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nRecno, numeric, Recno da ZZ0
+	@param cStatus, character, P, I, E ou D (vazio mantém o status)
+	@param cMensagem, character, mensagem a acrescentar
+	@param lInfPCP, logical, marca a informação ao PCP (opcional, padrão .F.)
+	@return logical, .T. quando gravou
+/*/
+method gravaResultado( nRecno as numeric, cStatus as character, cMensagem as character, lInfPCP as logical ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ0	:= ZZ0->( fwGetArea() )	as array
+	local lOk		:= .F.					as logical
+
+	default cStatus		:= ""
+	default cMensagem	:= ""
+	default lInfPCP		:= .F.
+
+	DBSelectArea( "ZZ0" )
+	ZZ0->( DBGoTo( nRecno ) )
+
+	if ZZ0->( Recno() ) == nRecno .and. recLock( "ZZ0", .F. )
+		if !empty( cStatus )
+			ZZ0->ZZ0_STATUS := cStatus
+		endif
+
+		if !empty( cMensagem )
+			ZZ0->ZZ0_RESULT := novoResultado( ZZ0->ZZ0_RESULT, cMensagem )
+		endif
+
+		if lInfPCP
+			ZZ0->ZZ0_INFPCP := "S"
+		endif
+
+		ZZ0->ZZ0_DTPROC := Date()
+		ZZ0->ZZ0_HRPROC := Time()
+		ZZ0->( msUnlock() )
+		lOk := .T.
+	endif
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return lOk
+
+/*/{Protheus.doc} trataInfPCP
+	Opção Informação tratada do monitor (DEF-054, DEF-058, TASK-046): troca ZZ0_INFPCP de
+	"S" para "T" se o arquivo não foi processado de novo desde a confirmação (RISK-027).
+	Não muda status, data nem hora do processamento.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nRecno, numeric, Recno da ZZ0
+	@param cDtHrProc, character, DToS( ZZ0_DTPROC ) + ZZ0_HRPROC lidos antes da confirmação
+	@param cUsuario, character, nome do usuário que tratou
+	@return logical, .T. quando marcou como tratada
+/*/
+method trataInfPCP( nRecno as numeric, cDtHrProc as character, cUsuario as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ0	:= ZZ0->( fwGetArea() )	as array
+	local lOk		:= .F.					as logical
+
+	DBSelectArea( "ZZ0" )
+	ZZ0->( DBGoTo( nRecno ) )
+
+	if ZZ0->( Recno() ) == nRecno .and. recLock( "ZZ0", .F. )
+		if DToS( ZZ0->ZZ0_DTPROC ) + ZZ0->ZZ0_HRPROC == cDtHrProc .and. ZZ0->ZZ0_INFPCP == "S"
+			ZZ0->ZZ0_INFPCP	:= "T"
+			ZZ0->ZZ0_RESULT	:= novoResultado( ZZ0->ZZ0_RESULT, "Informação ao PCP tratada por " + allTrim( cUsuario ) )
+			lOk := .T.
+		endif
+		ZZ0->( msUnlock() )
+	endif
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return lOk
+
+/*/{Protheus.doc} desfazInfPCP
+	Opção Desfazer informação tratada do monitor (DEF-058, DEF-060, TASK-048): troca
+	ZZ0_INFPCP de "T" para "S". Não muda status, data nem hora do processamento.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nRecno, numeric, Recno da ZZ0
+	@param cUsuario, character, nome do usuário que desfez
+	@return logical, .T. quando desfez
+/*/
+method desfazInfPCP( nRecno as numeric, cUsuario as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ0	:= ZZ0->( fwGetArea() )	as array
+	local lOk		:= .F.					as logical
+
+	DBSelectArea( "ZZ0" )
+	ZZ0->( DBGoTo( nRecno ) )
+
+	if ZZ0->( Recno() ) == nRecno .and. recLock( "ZZ0", .F. )
+		if ZZ0->ZZ0_INFPCP == "T"
+			ZZ0->ZZ0_INFPCP	:= "S"
+			ZZ0->ZZ0_RESULT	:= novoResultado( ZZ0->ZZ0_RESULT, "Informação tratada desfeita por " + allTrim( cUsuario ) )
+			lOk := .T.
+		endif
+		ZZ0->( msUnlock() )
+	endif
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return lOk
+
+/*/{Protheus.doc} existePedido
+	Idempotência, camada 1 (REQ-011): procura o grupo do arquivo na ZZ1
+	(índice 1: ZZ1_FILIAL+ZZ1_IDZZ0+ZZ1_CODCLI+ZZ1_PEDCLI).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cIdZZ0, character, ZZ0_ID do arquivo
+	@param cCodCli, character, código do cliente no EDI (campo 6)
+	@param cPedCli, character, pedido do cliente (campo 11)
+	@return logical, .T. quando o pedido do grupo já foi gerado
+/*/
+method existePedido( cIdZZ0 as character, cCodCli as character, cPedCli as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ1	:= ZZ1->( fwGetArea() )	as array
+	local lRet		:= .F.					as logical
+
+	DBSelectArea( "ZZ1" )
+	ZZ1->( DBSetOrder( 1 ) ) // ZZ1_FILIAL+ZZ1_IDZZ0+ZZ1_CODCLI+ZZ1_PEDCLI
+	lRet := ZZ1->( MsSeek( FWxFilial( "ZZ1" ) + ;
+		padR( cIdZZ0						, getSX3Cache( "ZZ1_IDZZ0"	, "X3_TAMANHO" ) ) + ;
+		padR( allTrim( cCodCli )			, getSX3Cache( "ZZ1_CODCLI"	, "X3_TAMANHO" ) ) + ;
+		padR( allTrim( cPedCli )			, getSX3Cache( "ZZ1_PEDCLI"	, "X3_TAMANHO" ) ) ) )
+
+	fwRestArea( aAreaZZ1 )
+	fwRestArea( aAreaX )
+return lRet
+
+/*/{Protheus.doc} incluiPedido
+	Registra na ZZ1 o pedido gerado para o grupo (cliente + pedido do cliente).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cIdZZ0, character, ZZ0_ID do arquivo
+	@param cCodCli, character, código do cliente no EDI
+	@param cPedCli, character, pedido do cliente
+	@param cEmpPed, character, empresa do pedido
+	@param cFilPed, character, filial do pedido
+	@param cPedido, character, número do pedido (C5_NUM)
+	@return logical, .T. quando gravou
+/*/
+method incluiPedido( cIdZZ0 as character, cCodCli as character, cPedCli as character, cEmpPed as character, cFilPed as character, cPedido as character ) class TabelaZZ0MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ1	:= ZZ1->( fwGetArea() )	as array
+	local lOk		:= .F.					as logical
+
+	if TabelaZZ0MGR():existePedido( cIdZZ0, cCodCli, cPedCli )
+		fwRestArea( aAreaZZ1 )
+		fwRestArea( aAreaX )
+		return .T.
+	endif
+
+	DBSelectArea( "ZZ1" )
+
+	if recLock( "ZZ1", .T. )
+		ZZ1->ZZ1_FILIAL	:= FWxFilial( "ZZ1" )
+		ZZ1->ZZ1_IDZZ0	:= cIdZZ0
+		ZZ1->ZZ1_CODCLI	:= allTrim( cCodCli )
+		ZZ1->ZZ1_PEDCLI	:= allTrim( cPedCli )
+		ZZ1->ZZ1_EMPPED	:= cEmpPed
+		ZZ1->ZZ1_FILPED	:= cFilPed
+		ZZ1->ZZ1_PEDIDO	:= cPedido
+		ZZ1->ZZ1_DATINC	:= Date()
+		ZZ1->ZZ1_HRINC	:= Time()
+		ZZ1->( msUnlock() )
+		lOk := .T.
+	endif
+
+	fwRestArea( aAreaZZ1 )
+	fwRestArea( aAreaX )
+return lOk
+
+/*/{Protheus.doc} listaPedidos
+	Pedidos gerados por um arquivo (ZZ1), para a visualização do monitor.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cIdZZ0, character, ZZ0_ID do arquivo
+	@return array, { ZZ1_CODCLI, ZZ1_PEDCLI, ZZ1_EMPPED, ZZ1_FILPED, ZZ1_PEDIDO, ZZ1_DATINC, ZZ1_HRINC } por pedido
+/*/
+method listaPedidos( cIdZZ0 as character ) class TabelaZZ0MGR
+	local aRet			:= {}		as array
+	local cQuery		:= ""		as character
+	local cAliasZZ1		:= ""		as character
+	local oStatement	:= nil		as object
+
+	cQuery := "SELECT"														+ CRLF
+	cQuery += "	ZZ1.ZZ1_CODCLI	,"											+ CRLF
+	cQuery += "	ZZ1.ZZ1_PEDCLI	,"											+ CRLF
+	cQuery += "	ZZ1.ZZ1_EMPPED	,"											+ CRLF
+	cQuery += "	ZZ1.ZZ1_FILPED	,"											+ CRLF
+	cQuery += "	ZZ1.ZZ1_PEDIDO	,"											+ CRLF
+	cQuery += "	ZZ1.ZZ1_DATINC	,"											+ CRLF
+	cQuery += "	ZZ1.ZZ1_HRINC"												+ CRLF
+	cQuery += "FROM " + retSQLName( "ZZ1" ) + " ZZ1"						+ CRLF
+	cQuery += "WHERE"														+ CRLF
+	cQuery += "		ZZ1.D_E_L_E_T_	=	' '"								+ CRLF
+	cQuery += "	AND ZZ1.ZZ1_FILIAL	=	?"									+ CRLF
+	cQuery += "	AND ZZ1.ZZ1_IDZZ0	=	?"									+ CRLF
+	cQuery += "ORDER BY"													+ CRLF
+	cQuery += "	ZZ1.ZZ1_DATINC, ZZ1.ZZ1_HRINC, ZZ1.R_E_C_N_O_"				+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString( 1, FWxFilial( "ZZ1" )	) // ZZ1_FILIAL
+	oStatement:setString( 2, cIdZZ0				) // ZZ1_IDZZ0
+
+	cAliasZZ1 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	while !( cAliasZZ1 )->( EOF() )
+		aAdd( aRet, { ;
+			allTrim( ( cAliasZZ1 )->ZZ1_CODCLI )	, ;
+			allTrim( ( cAliasZZ1 )->ZZ1_PEDCLI )	, ;
+			( cAliasZZ1 )->ZZ1_EMPPED				, ;
+			( cAliasZZ1 )->ZZ1_FILPED				, ;
+			( cAliasZZ1 )->ZZ1_PEDIDO				, ;
+			sToD( ( cAliasZZ1 )->ZZ1_DATINC )		, ;
+			( cAliasZZ1 )->ZZ1_HRINC				} )
+
+		( cAliasZZ1 )->( DBSkip() )
+	enddo
+
+	( cAliasZZ1 )->( DBCloseArea() )
+return aRet
+
+/*/{Protheus.doc} novoResultado
+	Acrescenta a mensagem ao conteúdo anterior do ZZ0_RESULT no formato
+	fwTimeStamp( 2 ) + CRLF + mensagem + CRLF (REQ-013), preservando o histórico.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cAtual, character, conteúdo atual do ZZ0_RESULT
+	@param cMensagem, character, mensagem a acrescentar
+	@return character, novo conteúdo
+/*/
+static function novoResultado( cAtual as character, cMensagem as character ) as character
+	local cRet := allTrim( cAtual ) as character
+
+	if !empty( cRet )
+		cRet += CRLF
+	endif
+
+	cRet += fwTimeStamp( 2 ) + CRLF + allTrim( cMensagem ) + CRLF
+return cRet
+
+/*/{Protheus.doc} valorJson
+	Lê uma chave do JsonObject do GetFileInfo como texto (vazio quando não existe).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param jInfo, json, item do GetFileInfo
+	@param cChave, character, chave
+	@return character, valor em texto
+/*/
+static function valorJson( jInfo as json, cChave as character ) as character
+	local xValor := nil
+
+	if valType( jInfo ) == "J"
+		xValor := jInfo[ cChave ]
+	endif
+
+	if valType( xValor ) == "U"
+		return ""
+	endif
+return allTrim( cValToChar( xValor ) )

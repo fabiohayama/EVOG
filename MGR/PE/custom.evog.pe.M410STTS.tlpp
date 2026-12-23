@@ -1,0 +1,26 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} M410STTS
+	Ponto de entrada da MATA410 depois da gravação do pedido (fora da transação).
+	PARAMIXB[1]: 3 = inclusão, 4 = alteração, 5 = exclusão, 6 = cópia, 7 = devolução.
+	Integração MGRNET: na alteração, grava na ZZ5 as alterações manuais de quantidade dos
+	itens do pedido EDI (REQ-023, DEF-046).
+	A regra fica em custom.evog.mgr.historicoManual.tlpp.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function M410STTS()
+	local nOpcao := 0 as numeric
+
+	if type( "PARAMIXB" ) == "A" .and. len( PARAMIXB ) > 0 .and. valType( PARAMIXB[ 1 ] ) == "N"
+		nOpcao := PARAMIXB[ 1 ]
+	endif
+
+	if nOpcao == 4 .and. findFunction( "U_GRAVAALTERACOESMGR" )
+		U_gravaAlteracoesMGR()
+	endif
+return

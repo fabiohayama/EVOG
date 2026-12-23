@@ -1,0 +1,304 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} ApiMGR
+	Cliente da API de recepção de arquivos da plataforma MGRNET
+	(GetFileInfo, GetFile e SetDocRead).
+	Não herda de ApiRest (EAFramework), porque o corpo das requisições contém usuário
+	e senha e não pode ser gravado em console nem em arquivo (SEC-001, SEC-002).
+	@type class
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+class ApiMGR
+	private data cUrl			as character
+	private data cUsr			as character
+	private data cPsw			as character
+	private data cVersion		as character
+	private data nTentativas	as numeric
+	private data cError			as character
+	private data cRc			as character
+	private data xBody
+
+	public method new()								constructor
+	public method credenciaisOk()					as logical
+	public method getFileInfo()						as logical
+	public method getFile( cGui as character )		as logical
+	public method setDocRead( cGui as character )	as logical
+	public method getBody()
+	public method getRc()							as character
+	public method getError()						as character
+
+	private method post( cPath as character, jBody as json )	as logical
+	private method novoCorpo()									as json
+endclass
+
+/*/{Protheus.doc} new
+	Construtor: lê URL, credenciais, version e tentativas dos parâmetros GK_MGR*.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return object, instância de ApiMGR
+/*/
+method new() class ApiMGR
+	::cUrl			:= allTrim( superGetMv( "GK_MGRURL"	, .F., "https://api.mgrnet.com.br" ) )
+	::cUsr			:= allTrim( superGetMv( "GK_MGRUSR"	, .F., "" ) )
+	::cPsw			:= allTrim( superGetMv( "GK_MGRPSW"	, .F., "" ) )
+	::cVersion		:= allTrim( superGetMv( "GK_MGRVER"	, .F., "" ) )
+	::nTentativas	:= superGetMv( "GK_MGRTENT", .F., 3 )
+	::cError		:= ""
+	::cRc			:= ""
+	::xBody			:= nil
+
+	if valType( ::nTentativas ) <> "N" .or. ::nTentativas < 1
+		::nTentativas := 3
+	endif
+
+	if right( ::cUrl, 1 ) == "/"
+		::cUrl := left( ::cUrl, len( ::cUrl ) - 1 )
+	endif
+return self
+
+/*/{Protheus.doc} credenciaisOk
+	Indica se usuário, senha e version estão preenchidos nos parâmetros.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return logical, .T. quando GK_MGRUSR, GK_MGRPSW e GK_MGRVER estão preenchidos
+/*/
+method credenciaisOk() as logical class ApiMGR
+return !empty( ::cUsr ) .and. !empty( ::cPsw ) .and. !empty( ::cVersion )
+
+/*/{Protheus.doc} getFileInfo
+	POST /getfileinfo: lista os arquivos disponíveis na conta MGRNET.
+	Em sucesso, getBody() devolve um array de JsonObject (vazio quando não há arquivos).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return logical, .T. quando rc = "00"
+/*/
+method getFileInfo() as logical class ApiMGR
+	local jBody	:= ::novoCorpo()	as json
+	local lOk	:= .F.				as logical
+
+	lOk := ::post( "/getfileinfo", jBody )
+
+	if lOk
+		if valType( ::xBody ) <> "A"
+			// Resposta sem arquivos: rc = "00" com body vazio ou texto (TASK-002 b)
+			conout( "[ApiMGR] " + fwTimeStamp() + " /getfileinfo rc=00 com body do tipo " + valType( ::xBody ) + ": considerado sem arquivos" )
+			::xBody := {}
+		endif
+	endif
+
+	freeObj( jBody )
+return lOk
+
+/*/{Protheus.doc} getFile
+	POST /getfile: baixa o arquivo do GUI informado.
+	Em sucesso, getBody() devolve o conteúdo em base64 (não vazio).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cGui, character, GUI do arquivo na MGRNET
+	@return logical, .T. quando rc = "00" e o body não está vazio
+/*/
+method getFile( cGui as character ) as logical class ApiMGR
+	local jBody	:= ::novoCorpo()	as json
+	local lOk	:= .F.				as logical
+
+	jBody[ "gui" ] := allTrim( cGui )
+
+	lOk := ::post( "/getfile", jBody )
+
+	if lOk
+		if valType( ::xBody ) <> "C" .or. empty( ::xBody )
+			lOk			:= .F.
+			::cError	:= "GetFile do GUI " + allTrim( cGui ) + " retornou o arquivo vazio"
+		else
+			// SEC-003: loga só o tamanho do base64, nunca o conteúdo
+			conout( "[ApiMGR] " + fwTimeStamp() + " /getfile GUI " + allTrim( cGui ) + " base64 com " + cValToChar( len( ::xBody ) ) + " caracteres" )
+		endif
+	endif
+
+	freeObj( jBody )
+return lOk
+
+/*/{Protheus.doc} setDocRead
+	POST /setdocread: marca o arquivo do GUI informado como lido na MGRNET.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cGui, character, GUI do arquivo na MGRNET
+	@return logical, .T. quando rc = "00"
+/*/
+method setDocRead( cGui as character ) as logical class ApiMGR
+	local jBody	:= ::novoCorpo()	as json
+	local lOk	:= .F.				as logical
+
+	jBody[ "gui" ] := allTrim( cGui )
+
+	lOk := ::post( "/setdocread", jBody )
+
+	freeObj( jBody )
+return lOk
+
+/*/{Protheus.doc} getBody
+	Body da última resposta com sucesso.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return variant, array de JsonObject (GetFileInfo), texto base64 (GetFile) ou texto (SetDocRead)
+/*/
+method getBody() class ApiMGR
+return ::xBody
+
+/*/{Protheus.doc} getRc
+	Código de retorno (rc) da última chamada.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return character, "00" sucesso, "99" erro, vazio quando não houve resposta válida
+/*/
+method getRc() as character class ApiMGR
+return ::cRc
+
+/*/{Protheus.doc} getError
+	Descrição do erro da última chamada.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return character, mensagem de erro (vazia em sucesso)
+/*/
+method getError() as character class ApiMGR
+return ::cError
+
+/*/{Protheus.doc} novoCorpo
+	Monta o corpo comum das requisições (usr, psw e version).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return json, corpo da requisição
+/*/
+method novoCorpo() as json class ApiMGR
+	local jBody := JsonObject():New() as json
+
+	jBody[ "usr" ]		:= ::cUsr
+	jBody[ "psw" ]		:= ::cPsw
+	jBody[ "version" ]	:= ::cVersion
+return jBody
+
+/*/{Protheus.doc} post
+	Executa o POST com até GK_MGRTENT tentativas (API-003) e interpreta a resposta (API-004).
+	O corpo da requisição nunca é gravado em log (SEC-001).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cPath, character, rota (ex.: /getfile)
+	@param jBody, json, corpo da requisição
+	@return logical, .T. quando rc = "00"
+/*/
+method post( cPath as character, jBody as json ) as logical class ApiMGR
+	local oRest		:= nil											as object
+	local aHeader	:= { "Content-Type: application/json" }		as array
+	local cResult	:= ""											as character
+	local cAux		:= ""
+	local jResp		:= nil
+	local nTent		:= 0											as numeric
+	local lOk		:= .F.											as logical
+
+	::cError	:= ""
+	::cRc		:= ""
+	::xBody		:= nil
+
+	for nTent := 1 to ::nTentativas
+		::cError	:= ""
+		::cRc		:= ""
+
+		oRest := FWRest():New( ::cUrl )
+		oRest:setPath( cPath )
+		oRest:setPostParams( jBody:toJson() )
+
+		if oRest:post( aHeader )
+			cResult	:= oRest:getResult()
+			cAux	:= decodeUtf8( cResult )
+
+			if valType( cAux ) == "C"
+				cResult := cAux
+			endif
+
+			jResp := parseResposta( cResult )
+
+			if jResp == nil
+				::cError := "Resposta inválida da API"
+			else
+				::cRc := allTrim( cValToChar( jResp[ "rc" ] ) )
+
+				if ::cRc == "00"
+					::xBody	:= jResp[ "body" ]
+					lOk		:= .T.
+				else
+					::cError := "rc " + ::cRc + ": " + allTrim( cValToChar( jResp[ "body" ] ) )
+				endif
+
+				freeObj( jResp )
+			endif
+		else
+			::cError := "Falha HTTP: " + allTrim( cValToChar( oRest:getLastError() ) )
+		endif
+
+		conout( "[ApiMGR] " + fwTimeStamp() + " " + cPath + " tentativa " + cValToChar( nTent ) + "/" + cValToChar( ::nTentativas ) + ;
+				" rc=" + iif( empty( ::cRc ), "-", ::cRc ) + iif( lOk, "", " erro: " + ::cError ) )
+
+		freeObj( oRest )
+
+		if lOk
+			exit
+		endif
+	next nTent
+return lOk
+
+/*/{Protheus.doc} parseResposta
+	Interpreta a resposta da API: tenta o JSON como veio e, se falhar, troca aspas simples
+	por duplas (o PDF da MGR mostra as respostas com aspas simples — API-004).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cResult, character, texto da resposta
+	@return object, JsonObject da resposta ou nil quando não é JSON válido
+/*/
+static function parseResposta( cResult as character )
+	local jResp	:= JsonObject():New()
+	local xErro	:= nil
+
+	if empty( cResult )
+		freeObj( jResp )
+		return nil
+	endif
+
+	xErro := jResp:fromJson( cResult )
+
+	if valType( xErro ) <> "U"
+		freeObj( jResp )
+		jResp := JsonObject():New()
+		xErro := jResp:fromJson( strTran( cResult, "'", '"' ) )
+
+		if valType( xErro ) <> "U"
+			freeObj( jResp )
+			jResp := nil
+		endif
+	endif
+return jResp

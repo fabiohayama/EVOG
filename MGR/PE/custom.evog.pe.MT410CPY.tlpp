@@ -1,0 +1,19 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} MT410CPY
+	Ponto de entrada da cópia de Pedido de Venda (MATA410 - A410Copia), chamado depois de
+	carregar cabeçalho e itens.
+	Integração MGRNET: limpa os campos de origem EDI no pedido copiado (REQ-016, DEF-015).
+	A regra fica em custom.evog.mgr.copiaPedidoMGR.tlpp.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function MT410CPY()
+	if findFunction( "U_LIMPAORIGEMEDIMGR" )
+		U_limpaOrigemEDIMGR()
+	endif
+return

@@ -1,0 +1,90 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} logErroMGR
+	Grava um texto de erro (ex.: oError:ERRORSTACK) em arquivo no diretório GK_MGRLOG,
+	criando o diretório se não existir, e registra no console o nome do arquivo (PAT-004).
+	Nunca recebe credenciais (SEC-001).
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cRotina, character, prefixo do arquivo (ex.: buscaArquivosMGR)
+	@param cTexto, character, conteúdo do log
+	@param cComplemento, character, texto acrescentado à mensagem do console (opcional)
+	@return character, caminho do arquivo gravado (vazio quando não foi possível gravar)
+/*/
+user function logErroMGR( cRotina as character, cTexto as character, cComplemento as character ) as character
+	local cDirLog	:= allTrim( superGetMv( "GK_MGRLOG", .F., "\mgr\logs\" ) )	as character
+	local cArquivo	:= ""															as character
+
+	default cComplemento := ""
+
+	if right( cDirLog, 1 ) <> "\"
+		cDirLog += "\"
+	endif
+
+	if u_criaDirMGR( cDirLog )
+		cArquivo := cDirLog + cRotina + "_" + fwTimeStamp() + "_" + cValToChar( ThreadId() ) + ".txt"
+
+		if memoWrite( cArquivo, cTexto )
+			conout( "[" + cRotina + "] " + fwTimeStamp() + " " + cComplemento + " verificar log " + cArquivo )
+		else
+			cArquivo := ""
+		endif
+	endif
+
+	if empty( cArquivo )
+		conout( "[" + cRotina + "] " + fwTimeStamp() + " " + cComplemento + CRLF + cTexto )
+	endif
+return cArquivo
+
+/*/{Protheus.doc} criaDirMGR
+	Cria no servidor um diretório e os níveis acima dele que não existirem
+	(ex.: \mgr\logs\ cria \mgr e \mgr\logs).
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cDir, character, diretório no servidor (a partir do RootPath)
+	@return logical, .T. quando o diretório existe ao final
+/*/
+user function criaDirMGR( cDir as character ) as logical
+	local aNiveis	:= {}	as array
+	local cCaminho	:= ""	as character
+	local nI		:= 0	as numeric
+
+	cDir := allTrim( cDir )
+
+	if empty( cDir )
+		return .F.
+	endif
+
+	if existDir( cDir )
+		return .T.
+	endif
+
+	aNiveis := strTokArr2( strTran( cDir, "/", "\" ), "\", .F. )
+
+	for nI := 1 to len( aNiveis )
+		cCaminho += "\" + aNiveis[ nI ]
+
+		if !existDir( cCaminho )
+			makeDir( cCaminho )
+		endif
+	next nI
+return existDir( cDir )
+
+/*/{Protheus.doc} qtdMGR
+	Formata uma quantidade com a máscara de C6_QTDVEN, sem espaços (REQ-020, REQ-024).
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nQtd, numeric, quantidade
+	@return character, quantidade formatada
+/*/
+user function qtdMGR( nQtd as numeric ) as character
+	local cPicture := pesqPict( "SC6", "C6_QTDVEN" ) as character
+return allTrim( transform( nQtd, cPicture ) )

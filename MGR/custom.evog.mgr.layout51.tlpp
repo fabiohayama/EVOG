@@ -1,0 +1,180 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+#define LAY_TAM_MINIMO	334	// LAY-001: até o campo 32 (data da chamada kanban)
+
+/*/{Protheus.doc} Layout51MGR
+	Parser e validação do layout 5.1 - Simplificado de Programação de Entregas
+	(DELJIT/PED001S e DELFOR/PEM001S, mesmas posições - LAY-005).
+	@type class
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+class Layout51MGR
+	static method parse( cTexto as character )
+	static method valida( jLinha as json )
+endclass
+
+/*/{Protheus.doc} parse
+	Divide o texto em linhas, ignora as linhas vazias (LAY-002) e devolve um JsonObject por
+	linha, com as chaves da seção 1.6 do plano + "linha" (número da linha no arquivo) e
+	"tamanho" (posições da linha). Campos além do fim da linha ficam vazios (LAY-001).
+	Numéricos convertidos: qtdEntrega (4 decimais), nrPacotes (3 decimais), qtdPorEmb e
+	qtdAcumulada. Datas ficam como texto AAAAMMDD.
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cTexto, character, conteúdo do arquivo em texto
+	@return array, array de JsonObject, um por linha com dados
+/*/
+method parse( cTexto as character ) class Layout51MGR
+	local aRet		:= {}				as array
+	local aLinhas	:= {}				as array
+	local aCampos	:= camposLayout()	as array
+	local cLinha	:= ""				as character
+	local cValor	:= ""				as character
+	local jLinha	:= nil
+	local nI		:= 0				as numeric
+	local nJ		:= 0				as numeric
+
+	default cTexto := ""
+
+	cTexto	:= strTran( cTexto, chr( 13 ), "" )
+	aLinhas	:= strTokArr2( cTexto, chr( 10 ), .T. )
+
+	for nI := 1 to len( aLinhas )
+		cLinha := strTran( aLinhas[ nI ], chr( 26 ), "" ) // EOF de arquivos DOS
+
+		if empty( allTrim( cLinha ) )
+			loop
+		endif
+
+		jLinha := JsonObject():New()
+		jLinha[ "linha" ]	:= nI
+		jLinha[ "tamanho" ]	:= len( cLinha )
+
+		for nJ := 1 to len( aCampos )
+			cValor := subStr( cLinha, aCampos[ nJ ][ 2 ], aCampos[ nJ ][ 3 ] )
+
+			do case
+				case aCampos[ nJ ][ 4 ] == "Q4"
+					jLinha[ aCampos[ nJ ][ 1 ] ] := val( cValor ) / 10000
+				case aCampos[ nJ ][ 4 ] == "Q3"
+					jLinha[ aCampos[ nJ ][ 1 ] ] := val( cValor ) / 1000
+				case aCampos[ nJ ][ 4 ] == "N"
+					jLinha[ aCampos[ nJ ][ 1 ] ] := val( cValor )
+				otherwise
+					jLinha[ aCampos[ nJ ][ 1 ] ] := cValor
+			endcase
+		next nJ
+
+		aAdd( aRet, jLinha )
+	next nI
+return aRet
+
+/*/{Protheus.doc} valida
+	Aplica as validações de layout a uma linha (LAY-001, LAY-003, data de entrega,
+	cliente e código do item).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param jLinha, json, linha devolvida pelo parse
+	@return character, vazio se a linha é válida ou a mensagem de inconsistência
+/*/
+method valida( jLinha as json ) class Layout51MGR
+	local cRet		:= ""												as character
+	local cLinha	:= cValToChar( jLinha[ "linha" ] )					as character
+	local cTipo		:= allTrim( jLinha[ "tipoRelease" ] )				as character
+	local cEntrega	:= allTrim( jLinha[ "dataEntrega" ] )				as character
+	local cItem		:= allTrim( jLinha[ "itemCliente" ] )				as character
+	local nTamA7	:= getSX3Cache( "A7_CODCLI", "X3_TAMANHO" )
+
+	if jLinha[ "tamanho" ] < LAY_TAM_MINIMO
+		cRet := "Layout não reconhecido: linha " + cLinha + " com " + cValToChar( jLinha[ "tamanho" ] ) + " posições"
+
+	elseif empty( cTipo ) .or. !( cTipo $ "1/2/3" ) .or. len( cTipo ) <> 1
+		cRet := "Layout não reconhecido: tipo de release " + cTipo + " na linha " + cLinha
+
+	elseif empty( allTrim( jLinha[ "codCliente" ] ) )
+		cRet := "Inconsistência de layout: linha " + cLinha + " sem o código do cliente (campo 6)"
+
+	elseif len( cEntrega ) <> 8 .or. empty( sToD( cEntrega ) )
+		cRet := "Inconsistência de layout na data de entrega: linha " + cLinha + " com a data '" + cEntrega + "'"
+
+	elseif empty( cItem ) .and. empty( allTrim( jLinha[ "itemEmpresa" ] ) )
+		cRet := "Inconsistência de layout: linha " + cLinha + " sem o código do item (campos 24 e 25)"
+
+	elseif empty( cItem )
+		cRet := "Inconsistência de layout: linha " + cLinha + " sem o código do item do cliente (campo 24)"
+
+	elseif valType( nTamA7 ) == "N" .and. len( cItem ) > nTamA7
+		cRet := "Inconsistência de layout: código do item " + cItem + " na linha " + cLinha + " maior que o campo A7_CODCLI (" + cValToChar( nTamA7 ) + ")"
+	endif
+return cRet
+
+/*/{Protheus.doc} camposLayout
+	Posições do layout 5.1 (seção 1.6 do plano): { chave, de, tamanho, tipo }.
+	Tipo: "C" texto, "N" numérico inteiro, "Q4" numérico com 4 decimais implícitos,
+	"Q3" numérico com 3 decimais implícitos. Datas e horas ficam como texto.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return array, definição dos campos
+/*/
+static function camposLayout() as array
+	local aCampos := {} as array
+
+	aAdd( aCampos, { "versao"				, 001, 02, "C"	} ) // 01
+	aAdd( aCampos, { "customizacao"			, 003, 04, "C"	} ) // 02
+	aAdd( aCampos, { "dataCriacao"			, 007, 08, "C"	} ) // 03
+	aAdd( aCampos, { "horaCriacao"			, 015, 06, "C"	} ) // 04
+	aAdd( aCampos, { "tipoRelease"			, 021, 01, "C"	} ) // 05 1=DELFOR;2=DELJIT;3=Atraso
+	aAdd( aCampos, { "codCliente"			, 022, 14, "C"	} ) // 06 COMCODE do emitente (A1_ZIDEDI)
+	aAdd( aCampos, { "codEmpresa"			, 036, 14, "C"	} ) // 07
+	aAdd( aCampos, { "dataMovimento"		, 050, 08, "C"	} ) // 08
+	aAdd( aCampos, { "nrPrograma"			, 058, 10, "C"	} ) // 09
+	aAdd( aCampos, { "dataPrograma"			, 068, 08, "C"	} ) // 10
+	aAdd( aCampos, { "pedidoCliente"		, 076, 12, "C"	} ) // 11 C5_ZPEDIDO / C6_PEDCLI
+	aAdd( aCampos, { "fabrica"				, 088, 05, "C"	} ) // 12
+	aAdd( aCampos, { "localEntrega"			, 093, 07, "C"	} ) // 13
+	aAdd( aCampos, { "localDescarga"		, 100, 25, "C"	} ) // 14
+	aAdd( aCampos, { "dataUltNF"			, 125, 08, "C"	} ) // 15
+	aAdd( aCampos, { "nrUltNF"				, 133, 06, "C"	} ) // 16
+	aAdd( aCampos, { "serieUltNF"			, 139, 04, "C"	} ) // 17
+	aAdd( aCampos, { "embPrimaria"			, 143, 20, "C"	} ) // 18
+	aAdd( aCampos, { "embSecundaria"		, 163, 20, "C"	} ) // 19
+	aAdd( aCampos, { "qtdPorEmb"			, 183, 10, "N"	} ) // 20
+	aAdd( aCampos, { "progAnterior"			, 193, 09, "C"	} ) // 21
+	aAdd( aCampos, { "dataProgAnterior"		, 202, 08, "C"	} ) // 22
+	aAdd( aCampos, { "qtdAcumulada"			, 210, 14, "N"	} ) // 23 não usado (DEF-003)
+	aAdd( aCampos, { "itemCliente"			, 224, 30, "C"	} ) // 24 A7_CODCLI
+	aAdd( aCampos, { "itemEmpresa"			, 254, 30, "C"	} ) // 25 não usado (DEF-012)
+	aAdd( aCampos, { "tipoFornecimento"		, 284, 01, "C"	} ) // 26
+	aAdd( aCampos, { "dataEntrega"			, 285, 08, "C"	} ) // 27 C6_ENTREG
+	aAdd( aCampos, { "horaEntrega"			, 293, 02, "C"	} ) // 28
+	aAdd( aCampos, { "qtdEntrega"			, 295, 17, "Q4"	} ) // 29 C6_QTDVEN
+	aAdd( aCampos, { "unidade"				, 312, 03, "C"	} ) // 30
+	aAdd( aCampos, { "nrKanban"				, 315, 12, "C"	} ) // 31
+	aAdd( aCampos, { "dataKanban"			, 327, 08, "C"	} ) // 32
+	aAdd( aCampos, { "nrLogistico"			, 335, 12, "C"	} ) // 33
+	aAdd( aCampos, { "descricaoItem"		, 347, 75, "C"	} ) // 34
+	aAdd( aCampos, { "tipoProgHonda"		, 422, 02, "C"	} ) // 35
+	aAdd( aCampos, { "slipNumber"			, 424, 14, "C"	} ) // 36
+	aAdd( aCampos, { "seppen"				, 438, 10, "C"	} ) // 37
+	aAdd( aCampos, { "loteProducao"			, 448, 12, "C"	} ) // 38
+	aAdd( aCampos, { "cpi"					, 460, 03, "C"	} ) // 39
+	aAdd( aCampos, { "obsHonda"				, 463, 20, "C"	} ) // 40
+	aAdd( aCampos, { "horaEntregaHonda"		, 483, 04, "C"	} ) // 41
+	aAdd( aCampos, { "estoquistaGM"			, 487, 35, "C"	} ) // 42
+	aAdd( aCampos, { "handlingGM"			, 522, 25, "C"	} ) // 43
+	aAdd( aCampos, { "sistemaEmissorGM"		, 547, 16, "C"	} ) // 44
+	aAdd( aCampos, { "especTecnica"			, 563, 25, "C"	} ) // 45
+	aAdd( aCampos, { "refDesadv"			, 588, 17, "C"	} ) // 46
+	aAdd( aCampos, { "codDestinatario"		, 605, 20, "C"	} ) // 47
+	aAdd( aCampos, { "nrPacotes"			, 625, 08, "Q3"	} ) // 48
+return aCampos

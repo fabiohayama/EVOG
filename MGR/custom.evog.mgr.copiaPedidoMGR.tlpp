@@ -1,0 +1,23 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} limpaOrigemEDIMGR
+	Na cópia de pedido da MATA410 (ponto de entrada MT410CPY), limpa os campos de origem EDI
+	no pedido novo: o pedido copiado não tem origem EDI e não é alterado pela integração
+	(REQ-016, DEF-015, DEF-044).
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function limpaOrigemEDIMGR()
+	local aCampos	:= { "C5_ZIDZZ0", "C5_ZGUI", "C5_ZPEDIDO", "C5_ZTPARQ" }	as array
+	local nI		:= 0														as numeric
+
+	for nI := 1 to len( aCampos )
+		if type( "M->" + aCampos[ nI ] ) == "C"
+			&( "M->" + aCampos[ nI ] ) := space( len( &( "M->" + aCampos[ nI ] ) ) )
+		endif
+	next nI
+return

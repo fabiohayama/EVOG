@@ -1,0 +1,26 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} M410AGRV
+	Ponto de entrada da MATA410 (A410Grava, MATN410.prw) antes da gravação do pedido.
+	PARAMIXB[1]: 1 = inclusão, 2 = alteração, 3 = exclusão.
+	Integração MGRNET: na alteração, guarda as quantidades dos itens do pedido EDI para o
+	histórico de alterações manuais (REQ-023, DEF-046).
+	A regra fica em custom.evog.mgr.historicoManual.tlpp.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function M410AGRV()
+	local nOpcao := 0 as numeric
+
+	if type( "PARAMIXB" ) == "A" .and. len( PARAMIXB ) > 0 .and. valType( PARAMIXB[ 1 ] ) == "N"
+		nOpcao := PARAMIXB[ 1 ]
+	endif
+
+	if nOpcao == 2 .and. findFunction( "U_GUARDAQTDANTERIORMGR" )
+		U_guardaQtdAnteriorMGR()
+	endif
+return

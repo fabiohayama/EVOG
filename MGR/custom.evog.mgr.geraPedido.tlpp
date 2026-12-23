@@ -1,0 +1,1077 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "topconn.ch"
+#include "tbiconn.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} geraPedidoMGR
+	Thread aberta pela Etapa 2 com StartJob na empresa/filial produtora do cliente
+	(A1_ZFILPRD - REQ-015, PAT-008). Valida o grupo (cliente + pedido do cliente), altera os
+	itens de Pedido de Venda EDI com o mesmo cliente, produto e data de entrega (REQ-017),
+	consulta as OPs (REQ-020) e as entregas canceladas (REQ-024) e inclui o Pedido de Venda
+	novo com as demais linhas, numa única transação (REQ-021).
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cEmp, character, empresa produtora
+	@param cFil, character, filial produtora
+	@param cJson, character, dados do grupo (idZZ0, gui, tipoArquivo, codCliente, pedidoCliente, responsavel, usuario, origem, linhas)
+	@return character, JSON { status, empresa, filial, pedido, mensagem, infPCP }
+/*/
+user function geraPedidoMGR( cEmp as character, cFil as character, cJson as character ) as character
+	local jRet		:= JsonObject():New()	as json
+	local jGrupo	:= JsonObject():New()	as json
+	local cRet		:= ""					as character
+	local xErro		:= nil
+	local lAmbiente	:= .F.					as logical
+
+	jRet[ "status" ]	:= "E"
+	jRet[ "empresa" ]	:= cEmp
+	jRet[ "filial" ]	:= cFil
+	jRet[ "pedido" ]	:= ""
+	jRet[ "mensagem" ]	:= ""
+	jRet[ "infPCP" ]	:= .F.
+
+	RpcSetType( 3 )
+	lAmbiente := RpcSetEnv( cEmp, cFil, , , "FAT" )
+
+	if !lAmbiente
+		jRet[ "mensagem" ] := "Falha ao abrir o ambiente da empresa/filial " + cEmp + "/" + allTrim( cFil )
+		cRet := jRet:toJson()
+		freeObj( jRet )
+		freeObj( jGrupo )
+		return cRet
+	endif
+
+	setModulo( "SIGAFAT", "FAT" )
+
+	TRY
+		xErro := jGrupo:fromJson( cJson )
+
+		if valType( xErro ) <> "U"
+			jRet[ "mensagem" ] := "Dados do grupo inválidos na thread: " + cValToChar( xErro )
+		else
+			processaGrupo( jGrupo, jRet )
+		endif
+	CATCH oError
+		// Não deixa alteração ou inclusão parcial do grupo (REQ-021)
+		if InTransact()
+			DisarmTransaction()
+			EndTran()
+		endif
+
+		u_logErroMGR( "geraPedidoMGR", oError:ERRORSTACK, "Empresa/Filial " + cEmp + "/" + allTrim( cFil ) )
+
+		jRet[ "status" ]	:= "E"
+		jRet[ "pedido" ]	:= ""
+		jRet[ "mensagem" ]	:= "Erro inesperado na geração do pedido em " + cEmp + "/" + allTrim( cFil ) + ":" + CRLF + oError:ERRORSTACK
+	ENDTRY
+
+	cRet := jRet:toJson()
+
+	freeObj( jGrupo )
+	freeObj( jRet )
+
+	RpcClearEnv()
+return cRet
+
+/*/{Protheus.doc} processaGrupo
+	Validações, DE-PARA, busca dos itens a alterar, OPs, entregas canceladas e gravação
+	do grupo (TASK-026 a TASK-028, TASK-042, TASK-043, TASK-047).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param jGrupo, json, dados do grupo
+	@param jRet, json, retorno (atualizado por referência)
+/*/
+static function processaGrupo( jGrupo as json, jRet as json )
+	local aErros		:= {}						as array
+	local aClientes		:= {}						as array
+	local aLinhas		:= jGrupo[ "linhas" ]		as array
+	local aProdutos		:= {}						as array
+	local aCacheSA7		:= {}						as array
+	local aItensPed		:= {}						as array
+	local aAlteracoes	:= {}						as array
+	local aNovos		:= {}						as array
+	local aCancelam		:= {}						as array
+	local aOPs			:= {}						as array
+	local aResOP		:= {}						as array
+	local aPedidoExist	:= {}						as array
+	local cIdZZ0		:= jGrupo[ "idZZ0" ]		as character
+	local cCodCli		:= jGrupo[ "codCliente" ]	as character
+	local cPedCli		:= jGrupo[ "pedidoCliente" ]	as character
+	local cEmpFil		:= cEmpAnt + "/" + allTrim( cFilAnt )	as character
+	local cProduto		:= ""						as character
+	local cItemCli		:= ""						as character
+	local cMsgErroSA7	:= ""						as character
+	local dEntrega		:= CToD( "" )				as date
+	local nQtd			:= 0						as numeric
+	local nSemAlt		:= 0						as numeric
+	local nPos			:= 0						as numeric
+	local nI			:= 0						as numeric
+	local lCancela		:= .F.						as logical
+
+	// (1) Cliente na SA1 desta empresa/filial (seção 1.5, DEF-032)
+	aClientes := buscaCliente( cCodCli )
+
+	if len( aClientes ) <> 1
+		jRet[ "mensagem" ] := "Cliente não encontrado/ambíguo para o código EDI " + cCodCli + " (A1_ZIDEDI) em " + cEmpFil
+		return
+	endif
+
+	SA1->( DBGoTo( aClientes[ 1 ] ) )
+
+	if SA1->A1_MSBLQL == "1"
+		aAdd( aErros, "Cliente " + allTrim( SA1->A1_COD ) + "/" + allTrim( SA1->A1_LOJA ) + " bloqueado em " + cEmpFil )
+	endif
+
+	// (2) Idempotência, camada 2 (REQ-011): pedido gerado numa execução interrompida
+	aPedidoExist := buscaPedidoGerado( cIdZZ0, cPedCli, SA1->A1_COD, SA1->A1_LOJA )
+
+	if len( aPedidoExist ) > 0
+		jRet[ "status" ]	:= "I"
+		jRet[ "filial" ]	:= aPedidoExist[ 1 ]
+		jRet[ "pedido" ]	:= aPedidoExist[ 2 ]
+		jRet[ "mensagem" ]	:= "Pedido já existente: pedido " + aPedidoExist[ 2 ] + " em " + cEmpAnt + "/" + allTrim( aPedidoExist[ 1 ] )
+		return
+	endif
+
+	// (3) e (4) Para cada linha: produto (SA7), item a alterar, OP e entregas canceladas
+	for nI := 1 to len( aLinhas )
+		cItemCli	:= allTrim( aLinhas[ nI ][ "itemCliente" ] )
+		dEntrega	:= sToD( aLinhas[ nI ][ "dataEntrega" ] )
+		nQtd		:= aLinhas[ nI ][ "qtdEntrega" ]
+		lCancela	:= nQtd <= 0
+
+		// Produto pela SA7, com cache por item do cliente (uma mensagem por item)
+		nPos := aScan( aCacheSA7, { |x| x[ 1 ] == cItemCli } )
+
+		if nPos == 0
+			cMsgErroSA7	:= ""
+			aProdutos	:= buscaProdutoSA7( cItemCli )
+
+			if len( aProdutos ) == 0
+				cMsgErroSA7 := "Item cliente " + cItemCli + " sem amarração Produto x Cliente (SA7)"
+			elseif len( aProdutos ) > 1
+				cMsgErroSA7 := "Item cliente " + cItemCli + " ambíguo na SA7: " + juntaTexto( aProdutos, ", " )
+			elseif !produtoAtivo( aProdutos[ 1 ] )
+				cMsgErroSA7 := "Produto " + allTrim( aProdutos[ 1 ] ) + " (item cliente " + cItemCli + ") bloqueado ou inexistente no cadastro de produtos (SB1)"
+			endif
+
+			aAdd( aCacheSA7, { cItemCli, iif( empty( cMsgErroSA7 ), aProdutos[ 1 ], "" ), cMsgErroSA7 } )
+			nPos := len( aCacheSA7 )
+
+			if !empty( cMsgErroSA7 )
+				aAdd( aErros, cMsgErroSA7 )
+			endif
+		endif
+
+		if !empty( aCacheSA7[ nPos ][ 3 ] )
+			loop
+		endif
+
+		cProduto	:= aCacheSA7[ nPos ][ 2 ]
+		aItensPed	:= buscaItensPedido( cProduto, dEntrega, cIdZZ0 )
+
+		// Entrega cancelada: só informa (REQ-024, TASK-047)
+		if lCancela
+			aEval( mensagensCancelamento( aItensPed, cProduto, dEntrega ), { |x| aAdd( aCancelam, x ) } )
+			loop
+		endif
+
+		// Item de pedido EDI a alterar (REQ-017, TASK-042)
+		// aItensPed: { C6_NUM, C6_ITEM, C6_QTDVEN, C6_QTDENT }
+		do case
+			case len( aItensPed ) == 0
+				aAdd( aNovos, { cProduto, dEntrega, nQtd, 0, 0, "" } ) // produto, entrega, qtd, preço, (reserva), TES
+
+			case len( aItensPed ) > 1
+				aAdd( aErros, "Mais de um pedido EDI com o produto " + allTrim( cProduto ) + " e entrega " + DToC( dEntrega ) + ": " + listaItens( aItensPed ) )
+
+			case aItensPed[ 1 ][ 3 ] == nQtd
+				nSemAlt++
+
+			case nQtd < aItensPed[ 1 ][ 4 ]
+				aAdd( aErros, "Pedido " + aItensPed[ 1 ][ 1 ] + "/item " + aItensPed[ 1 ][ 2 ] + " já tem " + u_qtdMGR( aItensPed[ 1 ][ 4 ] ) + ;
+					" faturada(s), mais que a quantidade do arquivo (" + u_qtdMGR( nQtd ) + ")" )
+
+			otherwise
+				// OPs do pedido + item (DEF-045), somente leitura (CON-010)
+				aOPs	:= buscaOPs( aItensPed[ 1 ][ 1 ], aItensPed[ 1 ][ 2 ] )
+				aResOP	:= avaliaOPs( aOPs, aItensPed[ 1 ][ 1 ], aItensPed[ 1 ][ 2 ], cProduto, dEntrega, nQtd )
+
+				// aResOP: { lOPAberta, cTexto }
+				if aResOP[ 1 ]
+					aAdd( aErros, aResOP[ 2 ] )
+				else
+					// { pedido, item, produto, entrega, qtdAnterior, qtdNova, infoPCP }
+					aAdd( aAlteracoes, { aItensPed[ 1 ][ 1 ], aItensPed[ 1 ][ 2 ], cProduto, dEntrega, aItensPed[ 1 ][ 3 ], nQtd, aResOP[ 2 ] } )
+				endif
+		endcase
+	next nI
+
+	// (5) Validações comerciais, só para as linhas do pedido novo (TASK-026)
+	if len( aNovos ) > 0
+		validaPedidoNovo( aNovos, aErros, cEmpFil )
+	endif
+
+	if len( aErros ) > 0
+		jRet[ "status" ]	:= "E"
+		jRet[ "mensagem" ]	:= juntaTexto( aErros, CRLF )
+		return
+	endif
+
+	// (6) Gravação do grupo numa única transação (TASK-043)
+	gravaGrupo( jGrupo, jRet, aAlteracoes, aNovos, aCancelam, nSemAlt )
+return
+
+/*/{Protheus.doc} gravaGrupo
+	Grava as alterações (MATA410 opção 4 + ZZ5) e a inclusão do pedido novo (MATA410 opção 3)
+	numa única transação; qualquer erro desfaz tudo (REQ-021, TASK-028, TASK-043).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param jGrupo, json, dados do grupo
+	@param jRet, json, retorno (atualizado por referência)
+	@param aAlteracoes, array, itens a alterar
+	@param aNovos, array, linhas do pedido novo (com preço e TES)
+	@param aCancelam, array, mensagens das entregas canceladas { texto, infPCP }
+	@param nSemAlt, numeric, entregas com a mesma quantidade do pedido
+/*/
+static function gravaGrupo( jGrupo as json, jRet as json, aAlteracoes as array, aNovos as array, aCancelam as array, nSemAlt as numeric )
+	local aMensagens	:= {}										as array
+	local aPedidos		:= {}										as array
+	local aItensAlt		:= {}										as array
+	local aCabec		:= {}										as array
+	local aItens		:= {}										as array
+	local aParam410		:= { { "MV_PAR01", 2, Nil } }				as array
+	local aPedidoNovo	:= {}										as array
+	local cEmpFil		:= cEmpAnt + "/" + allTrim( cFilAnt )		as character
+	local cCliente		:= SA1->A1_COD								as character
+	local cLoja			:= SA1->A1_LOJA								as character
+	local cPedido		:= ""										as character
+	local cErro			:= ""										as character
+	local lOk			:= .T.										as logical
+	local lInfPCP		:= .F.										as logical
+	local nI			:= 0										as numeric
+	local nJ			:= 0										as numeric
+
+	// Avisa os pontos de entrada da MATA410 que a alteração é da integração (REQ-023)
+	private lMGRIntegra		:= .T.		as logical
+	private lMsHelpAuto		:= .T.		as logical
+	private lMsErroAuto		:= .F.		as logical
+	private lAutoErrNoFile	:= .T.		as logical
+
+	// Grupo sem nada a gravar: só mensagens (inclusive o grupo só com linhas zeradas)
+	if len( aAlteracoes ) == 0 .and. len( aNovos ) == 0
+		if nSemAlt > 0
+			aAdd( aMensagens, "Nenhum pedido gerado ou alterado: " + cValToChar( nSemAlt ) + " entrega(s) com quantidade igual à do pedido" )
+		endif
+
+		for nI := 1 to len( aCancelam )
+			aAdd( aMensagens, aCancelam[ nI ][ 1 ] )
+			lInfPCP := lInfPCP .or. aCancelam[ nI ][ 2 ]
+		next nI
+
+		jRet[ "status" ]	:= "I"
+		jRet[ "mensagem" ]	:= juntaTexto( aMensagens, CRLF )
+		jRet[ "infPCP" ]	:= lInfPCP
+		return
+	endif
+
+	// Pedidos distintos a alterar, mantendo a ordem
+	for nI := 1 to len( aAlteracoes )
+		if aScan( aPedidos, { |x| x == aAlteracoes[ nI ][ 1 ] } ) == 0
+			aAdd( aPedidos, aAlteracoes[ nI ][ 1 ] )
+		endif
+	next nI
+
+	if len( aNovos ) > 0
+		montaPedidoNovo( jGrupo, aNovos, @aCabec, @aItens )
+	endif
+
+	setFunName( "MATA410" )
+
+	BEGIN TRANSACTION
+
+		// Alterações: MATA410 opção 4, só C6_QTDVEN dos itens alterados (seção 1.5)
+		for nI := 1 to len( aPedidos )
+			cPedido		:= aPedidos[ nI ]
+			aItensAlt	:= {}
+
+			for nJ := 1 to len( aAlteracoes )
+				if aAlteracoes[ nJ ][ 1 ] == cPedido
+					aAdd( aItensAlt, { ;
+						{ "LINPOS"		, "C6_ITEM"	, aAlteracoes[ nJ ][ 2 ] }	, ;
+						{ "AUTDELETA"	, "N"		, Nil }						, ;
+						{ "C6_QTDVEN"	, aAlteracoes[ nJ ][ 6 ], Nil }			} )
+				endif
+			next nJ
+
+			SC5->( DBSetOrder( 1 ) ) // C5_FILIAL+C5_NUM
+			SC5->( MsSeek( FWxFilial( "SC5" ) + cPedido ) )
+
+			lMsErroAuto := .F.
+
+			MSExecAuto( { |x, y, z, p| MATA410( x, y, z, , , , , , , p ) }, { { "C5_NUM", cPedido, Nil } }, aItensAlt, 4, aParam410 )
+
+			if lMsErroAuto
+				cErro	:= "Erro na alteração do pedido " + cPedido + " em " + cEmpFil + ":" + CRLF + erroExecAuto()
+				lOk		:= .F.
+				DisarmTransaction()
+				exit
+			endif
+
+			// Histórico de alterações (ZZ5), na mesma transação (REQ-021)
+			for nJ := 1 to len( aAlteracoes )
+				if aAlteracoes[ nJ ][ 1 ] == cPedido
+					TabelaZZ5MGR():inclui( cPedido, aAlteracoes[ nJ ][ 2 ], aAlteracoes[ nJ ][ 3 ], aAlteracoes[ nJ ][ 4 ], ;
+						aAlteracoes[ nJ ][ 5 ], aAlteracoes[ nJ ][ 6 ], jGrupo[ "responsavel" ], jGrupo[ "usuario" ], ;
+						jGrupo[ "origem" ], jGrupo[ "idZZ0" ] )
+				endif
+			next nJ
+		next nI
+
+		// Inclusão do pedido novo: MATA410 opção 3, sem liberação (DEF-024, TASK-028)
+		if lOk .and. len( aNovos ) > 0
+			lMsErroAuto := .F.
+
+			MSExecAuto( { |x, y, z, p| MATA410( x, y, z, , , , , , , p ) }, aCabec, aItens, 3, aParam410 )
+
+			if lMsErroAuto
+				cErro	:= "Erro na inclusão do pedido em " + cEmpFil + ":" + CRLF + erroExecAuto()
+				lOk		:= .F.
+				rollBackSX8()
+				DisarmTransaction()
+			else
+				confirmSX8()
+			endif
+		endif
+
+	END TRANSACTION
+
+	if !lOk
+		jRet[ "status" ]	:= "E"
+		jRet[ "pedido" ]	:= ""
+		jRet[ "mensagem" ]	:= cErro
+		return
+	endif
+
+	// Mensagens de sucesso na ordem da REQ-021
+	for nI := 1 to len( aAlteracoes )
+		aAdd( aMensagens, "Pedido " + aAlteracoes[ nI ][ 1 ] + " alterado em " + cEmpFil + ": item " + aAlteracoes[ nI ][ 2 ] + ;
+			" (produto " + allTrim( aAlteracoes[ nI ][ 3 ] ) + ", entrega " + DToC( aAlteracoes[ nI ][ 4 ] ) + ") de " + ;
+			u_qtdMGR( aAlteracoes[ nI ][ 5 ] ) + " para " + u_qtdMGR( aAlteracoes[ nI ][ 6 ] ) )
+
+		if !empty( aAlteracoes[ nI ][ 7 ] )
+			aAdd( aMensagens, aAlteracoes[ nI ][ 7 ] )
+			lInfPCP := .T.
+		endif
+	next nI
+
+	if len( aNovos ) > 0
+		// Não depende do posicionamento da SC5 após o ExecAuto (TASK-028)
+		aPedidoNovo := buscaPedidoGerado( jGrupo[ "idZZ0" ], jGrupo[ "pedidoCliente" ], cCliente, cLoja )
+
+		if len( aPedidoNovo ) > 0
+			jRet[ "filial" ]	:= aPedidoNovo[ 1 ]
+			jRet[ "pedido" ]	:= aPedidoNovo[ 2 ]
+			aAdd( aMensagens, "Pedido " + aPedidoNovo[ 2 ] + " gerado em " + cEmpAnt + "/" + allTrim( aPedidoNovo[ 1 ] ) + " com " + cValToChar( len( aNovos ) ) + " item(ns)" )
+		else
+			aAdd( aMensagens, "Pedido gerado em " + cEmpFil + " com " + cValToChar( len( aNovos ) ) + " item(ns), mas não localizado após a gravação" )
+		endif
+	endif
+
+	if nSemAlt > 0
+		aAdd( aMensagens, cValToChar( nSemAlt ) + " entrega(s) sem alteração: quantidade igual à do pedido" )
+	endif
+
+	for nI := 1 to len( aCancelam )
+		aAdd( aMensagens, aCancelam[ nI ][ 1 ] )
+		lInfPCP := lInfPCP .or. aCancelam[ nI ][ 2 ]
+	next nI
+
+	jRet[ "status" ]	:= "I"
+	jRet[ "mensagem" ]	:= juntaTexto( aMensagens, CRLF )
+	jRet[ "infPCP" ]	:= lInfPCP
+return
+
+/*/{Protheus.doc} montaPedidoNovo
+	Monta o cabeçalho e os itens do ExecAuto de inclusão (TASK-027).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param jGrupo, json, dados do grupo
+	@param aNovos, array, linhas do pedido novo { produto, entrega, qtd, preço, (reserva), TES }
+	@param aCabec, array, cabeçalho (por referência)
+	@param aItens, array, itens (por referência)
+/*/
+static function montaPedidoNovo( jGrupo as json, aNovos as array, aCabec as array, aItens as array )
+	local cOper		:= allTrim( superGetMv( "GK_MGROPER", .F., "" ) )										as character
+	local cPedCli	:= allTrim( jGrupo[ "pedidoCliente" ] )													as character
+	local cItem		:= strZero( 1, getSX3Cache( "C6_ITEM", "X3_TAMANHO" ) )								as character
+	local nTamPCli	:= getSX3Cache( "C6_PEDCLI", "X3_TAMANHO" )
+	local aLinha	:= {}																					as array
+	local nI		:= 0																					as numeric
+
+	// Ordem dos itens: produto + data de entrega (seção 1.5)
+	aSort( aNovos, , , { |x, y| x[ 1 ] + DToS( x[ 2 ] ) < y[ 1 ] + DToS( y[ 2 ] ) } )
+
+	aCabec := {}
+	aAdd( aCabec, { "C5_TIPO"		, "N"								, Nil } )
+	aAdd( aCabec, { "C5_CLIENTE"	, SA1->A1_COD						, Nil } )
+	aAdd( aCabec, { "C5_LOJACLI"	, SA1->A1_LOJA						, Nil } )
+	aAdd( aCabec, { "C5_CONDPAG"	, SA1->A1_COND						, Nil } )
+	aAdd( aCabec, { "C5_TABELA"		, SA1->A1_TABELA					, Nil } )
+	aAdd( aCabec, { "C5_EMISSAO"	, dDataBase							, Nil } )
+	aAdd( aCabec, { "C5_MOEDA"		, 1									, Nil } ) // DEF-031
+	aAdd( aCabec, { "C5_ZIDZZ0"		, jGrupo[ "idZZ0" ]					, Nil } ) // DEF-002
+	aAdd( aCabec, { "C5_ZGUI"		, jGrupo[ "gui" ]					, Nil } ) // DEF-002
+	aAdd( aCabec, { "C5_ZPEDIDO"	, cPedCli							, Nil } ) // DEF-002
+	aAdd( aCabec, { "C5_ZTPARQ"		, jGrupo[ "tipoArquivo" ]			, Nil } ) // DEF-044
+
+	aItens := {}
+
+	for nI := 1 to len( aNovos )
+		aLinha := {}
+		aAdd( aLinha, { "C6_ITEM"		, cItem													, Nil } )
+		aAdd( aLinha, { "C6_PRODUTO"	, aNovos[ nI ][ 1 ]										, Nil } )
+		aAdd( aLinha, { "C6_QTDVEN"		, aNovos[ nI ][ 3 ]										, Nil } )
+		aAdd( aLinha, { "C6_PRCVEN"		, aNovos[ nI ][ 4 ]										, Nil } )
+		aAdd( aLinha, { "C6_PRUNIT"		, aNovos[ nI ][ 4 ]										, Nil } )
+		aAdd( aLinha, { "C6_OPER"		, cOper													, Nil } )
+		aAdd( aLinha, { "C6_TES"		, aNovos[ nI ][ 6 ]										, Nil } )
+		aAdd( aLinha, { "C6_ENTREG"		, aNovos[ nI ][ 2 ]										, Nil } )
+		aAdd( aLinha, { "C6_PEDCLI"		, left( cPedCli, nTamPCli )								, Nil } ) // DEF-025
+		aAdd( aLinha, { "C6_QTDLIB"		, 0														, Nil } ) // DEF-024
+		aAdd( aItens, aLinha )
+
+		cItem := soma1( cItem )
+	next nI
+
+	aCabec := FWVetByDic( aCabec, "SC5" )
+	aItens := FWVetByDic( aItens, "SC6", .T. )
+return
+
+/*/{Protheus.doc} validaPedidoNovo
+	Validações do pedido novo: condição de pagamento, tabela de preço, GK_MGROPER, preço
+	(MaTabPrVen) e TES Inteligente (MaTesInt) de cada linha (TASK-026, DEF-019, DEF-021).
+	Grava o preço e a TES em aNovos.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aNovos, array, linhas do pedido novo (atualizado por referência)
+	@param aErros, array, inconsistências do grupo (atualizado por referência)
+	@param cEmpFil, character, empresa/filial para as mensagens
+/*/
+static function validaPedidoNovo( aNovos as array, aErros as array, cEmpFil as character )
+	local cOper		:= allTrim( superGetMv( "GK_MGROPER", .F., "" ) )	as character
+	local cTabela	:= SA1->A1_TABELA									as character
+	local cTes		:= ""												as character
+	local nPreco	:= 0												as numeric
+	local nI		:= 0												as numeric
+
+	if empty( SA1->A1_COND )
+		aAdd( aErros, "Cliente sem condição de pagamento" )
+	endif
+
+	if empty( cTabela )
+		aAdd( aErros, "Cliente sem tabela de preço" )
+	endif
+
+	if empty( cOper )
+		aAdd( aErros, "Parâmetro GK_MGROPER não preenchido em " + cEmpFil )
+	endif
+
+	for nI := 1 to len( aNovos )
+		if !empty( cTabela )
+			nPreco := MaTabPrVen( cTabela, aNovos[ nI ][ 1 ], aNovos[ nI ][ 3 ], SA1->A1_COD, SA1->A1_LOJA, 1, dDataBase )
+
+			if valType( nPreco ) <> "N" .or. nPreco <= 0
+				addErroUnico( aErros, "Produto " + allTrim( aNovos[ nI ][ 1 ] ) + " sem preço na tabela " + allTrim( cTabela ) )
+			else
+				aNovos[ nI ][ 4 ] := nPreco
+			endif
+		endif
+
+		if !empty( cOper )
+			cTes := MaTesInt( 2, cOper, SA1->A1_COD, SA1->A1_LOJA, "C", aNovos[ nI ][ 1 ] )
+
+			if valType( cTes ) <> "C" .or. empty( cTes )
+				addErroUnico( aErros, "Sem TES Inteligente (SFM) para a operação " + cOper + ", cliente " + allTrim( SA1->A1_COD ) + "/" + ;
+					allTrim( SA1->A1_LOJA ) + " e produto " + allTrim( aNovos[ nI ][ 1 ] ) )
+			else
+				aNovos[ nI ][ 6 ] := cTes
+			endif
+		endif
+	next nI
+return
+
+/*/{Protheus.doc} avaliaOPs
+	Avalia as OPs do item que teria a quantidade alterada (REQ-020, DEF-049 a DEF-055).
+	Com OP em aberto: devolve o bloco de erro com as OPs para exclusão/encerramento e a ação
+	do PCP. Só com OPs encerradas: devolve o bloco informativo (DEF-051), ou vazio quando
+	não há ação. Sem OP: vazio.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aOPs, array, OPs do item { op, C2_QUANT, C2_QUJE, C2_PERDA, C2_DATRF }
+	@param cPedido, character, número do pedido
+	@param cItem, character, item do pedido
+	@param cProduto, character, produto
+	@param dEntrega, date, data de entrega
+	@param nQtdNova, numeric, quantidade do arquivo (campo 29)
+	@return array, { lOPAberta, cTexto }
+/*/
+static function avaliaOPs( aOPs as array, cPedido as character, cItem as character, cProduto as character, dEntrega as date, nQtdNova as numeric ) as array
+	local aExclusao		:= {}	as array
+	local aEncerramento	:= {}	as array
+	local aEncerradas	:= {}	as array
+	local cTexto		:= ""	as character
+	local cOrientacao	:= ""	as character
+	local cVerbo		:= ""	as character
+	local cAcao			:= ""	as character
+	local cIdent		:= ""	as character
+	local nQtdOP		:= 0	as numeric
+	local nQtdProd		:= 0	as numeric
+	local nI			:= 0	as numeric
+
+	if len( aOPs ) == 0
+		return { .F., "" }
+	endif
+
+	for nI := 1 to len( aOPs )
+		nQtdProd += aOPs[ nI ][ 3 ]
+
+		if empty( aOPs[ nI ][ 5 ] ) // C2_DATRF vazio = OP em aberto (DEF-049)
+			nQtdOP += aOPs[ nI ][ 2 ]
+
+			if aOPs[ nI ][ 3 ] + aOPs[ nI ][ 4 ] > 0 // produção ou perda apontada (DEF-052)
+				aAdd( aEncerramento, aOPs[ nI ][ 1 ] )
+			else
+				aAdd( aExclusao, aOPs[ nI ][ 1 ] )
+			endif
+		else
+			nQtdOP += aOPs[ nI ][ 3 ] // a encerrada conta pelo que produziu (DEF-055)
+			aAdd( aEncerradas, aOPs[ nI ][ 1 ] )
+		endif
+	next nI
+
+	cIdent := "pedido " + cPedido + "/item " + cItem + " (produto " + allTrim( cProduto ) + ", entrega " + DToC( dEntrega ) + ")"
+
+	// OP em aberto: o grupo vai para erro (DEF-049, DEF-050)
+	if len( aExclusao ) + len( aEncerramento ) > 0
+		cVerbo := iif( len( aEncerramento ) > 0, "Encerrar", "Excluir" )
+
+		do case
+			case len( aExclusao ) > 0 .and. len( aEncerramento ) > 0
+				cOrientacao := "excluir e encerrar as OPs indicadas"
+			case len( aExclusao ) > 0
+				cOrientacao := iif( len( aExclusao ) > 1, "excluir as OPs", "excluir a OP" )
+			otherwise
+				cOrientacao := iif( len( aEncerramento ) > 1, "encerrar as OPs", "encerrar a OP" )
+		endcase
+
+		cAcao := acaoPCP( nQtdOP, nQtdNova, nQtdProd, cVerbo )
+
+		cTexto := "Pedido " + cPedido + "/item " + cItem + " (produto " + allTrim( cProduto ) + ", entrega " + DToC( dEntrega ) + ;
+			") não alterado: OP em aberto. É necessário " + cOrientacao + " no PCP e reprocessar o arquivo."
+
+		if len( aExclusao ) > 0
+			cTexto += CRLF + "  OP para exclusão: " + juntaTexto( aExclusao, ", " )
+		endif
+
+		if len( aEncerramento ) > 0
+			cTexto += CRLF + "  OP para encerramento: " + juntaTexto( aEncerramento, ", " )
+		endif
+
+		cTexto += CRLF + "  Qtd. da OP: " + u_qtdMGR( nQtdOP )
+		cTexto += CRLF + "  Qtd. no novo EDI: " + u_qtdMGR( nQtdNova )
+		cTexto += CRLF + "  Qtd. produzida: " + u_qtdMGR( nQtdProd )
+		cTexto += CRLF + "  Ação do PCP: " + cAcao
+
+		return { .T., cTexto }
+	endif
+
+	// Só OPs encerradas: o pedido é alterado e o PCP recebe a informação (DEF-051)
+	cAcao := acaoPCP( nQtdOP, nQtdNova, nQtdProd, "" )
+
+	if empty( cAcao )
+		return { .F., "" }
+	endif
+
+	cTexto := "Informação ao PCP: " + cIdent + " alterado com OP já encerrada."
+	cTexto += CRLF + "  OP encerrada: " + juntaTexto( aEncerradas, ", " )
+	cTexto += CRLF + "  Qtd. da OP: " + u_qtdMGR( nQtdOP )
+	cTexto += CRLF + "  Qtd. no novo EDI: " + u_qtdMGR( nQtdNova )
+	cTexto += CRLF + "  Qtd. produzida: " + u_qtdMGR( nQtdProd )
+	cTexto += CRLF + "  Ação do PCP: " + cAcao
+return { .F., cTexto }
+
+/*/{Protheus.doc} acaoPCP
+	Ação do PCP pelas regras (a) a (e) da REQ-020 (DEF-049, DEF-050, DEF-052).
+	Com cVerbo vazio (OP já encerrada - DEF-051), devolve vazio quando a produção é igual
+	à quantidade nova (sem ação).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nQtdOP, numeric, quantidade das OPs (abertas pela C2_QUANT, encerradas pela C2_QUJE)
+	@param nQtdNova, numeric, quantidade do novo EDI
+	@param nQtdProd, numeric, quantidade produzida (C2_QUJE)
+	@param cVerbo, character, Encerrar, Excluir ou vazio (OP já encerrada)
+	@return character, ação do PCP
+/*/
+static function acaoPCP( nQtdOP as numeric, nQtdNova as numeric, nQtdProd as numeric, cVerbo as character ) as character
+	local cAcao := "" as character
+
+	do case
+		case nQtdProd == 0 // (a)
+			cAcao := "Produzir " + u_qtdMGR( nQtdNova )
+
+		case nQtdProd < nQtdNova // (b)
+			if empty( cVerbo )
+				cAcao := "Produzir mais " + u_qtdMGR( nQtdNova - nQtdProd ) + " em OP nova"
+			else
+				cAcao := cVerbo + " a OP e produzir mais " + u_qtdMGR( nQtdNova - nQtdProd ) + " em OP nova"
+			endif
+
+		case nQtdProd == nQtdNova // (c)
+			cAcao := iif( empty( cVerbo ), "", cVerbo + " a OP" )
+
+		case nQtdProd < nQtdOP .and. !empty( cVerbo ) // (d)
+			cAcao := cVerbo + " e manter " + u_qtdMGR( nQtdProd - nQtdNova ) + " em estoque"
+
+		otherwise // (e)
+			cAcao := "Manter " + u_qtdMGR( nQtdProd - nQtdNova ) + " em estoque excedente"
+	endcase
+return cAcao
+
+/*/{Protheus.doc} mensagensCancelamento
+	Mensagens da entrega cancelada (quantidade zero - REQ-024, DEF-056, DEF-057).
+	A integração só informa: não altera o pedido, não grava a ZZ5 e não mexe na OP.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aItensPed, array, itens de pedido EDI da entrega { C6_NUM, C6_ITEM, C6_QTDVEN, C6_QTDENT }
+	@param cProduto, character, produto
+	@param dEntrega, date, data de entrega
+	@return array, { cTexto, lInfPCP } por mensagem
+/*/
+static function mensagensCancelamento( aItensPed as array, cProduto as character, dEntrega as date ) as array
+	local aRet			:= {}	as array
+	local aOPs			:= {}	as array
+	local aAbertas		:= {}	as array
+	local aEncerradas	:= {}	as array
+	local cTexto		:= ""	as character
+	local nQtdOP		:= 0	as numeric
+	local nQtdProd		:= 0	as numeric
+	local nI			:= 0	as numeric
+	local nJ			:= 0	as numeric
+
+	// (a) Sem pedido
+	if len( aItensPed ) == 0
+		aAdd( aRet, { "Observação: entrega cancelada no arquivo (quantidade zero) sem pedido: produto " + allTrim( cProduto ) + ;
+			", entrega " + DToC( dEntrega ) + ". Linha ignorada.", .F. } )
+		return aRet
+	endif
+
+	for nI := 1 to len( aItensPed )
+		// (c) Item totalmente faturado
+		if aItensPed[ nI ][ 4 ] >= aItensPed[ nI ][ 3 ]
+			aAdd( aRet, { "Observação: entrega cancelada no arquivo (quantidade zero) para o pedido " + aItensPed[ nI ][ 1 ] + "/item " + ;
+				aItensPed[ nI ][ 2 ] + " (produto " + allTrim( cProduto ) + ", entrega " + DToC( dEntrega ) + "), já faturado por completo. Nada a cancelar.", .F. } )
+			loop
+		endif
+
+		// (b) Item com saldo: informação ao PCP
+		aOPs		:= buscaOPs( aItensPed[ nI ][ 1 ], aItensPed[ nI ][ 2 ] )
+		aAbertas	:= {}
+		aEncerradas	:= {}
+		nQtdOP		:= 0
+		nQtdProd	:= 0
+
+		for nJ := 1 to len( aOPs )
+			nQtdProd += aOPs[ nJ ][ 3 ]
+
+			if empty( aOPs[ nJ ][ 5 ] )
+				nQtdOP += aOPs[ nJ ][ 2 ]
+				aAdd( aAbertas, aOPs[ nJ ][ 1 ] )
+			else
+				nQtdOP += aOPs[ nJ ][ 3 ]
+				aAdd( aEncerradas, aOPs[ nJ ][ 1 ] )
+			endif
+		next nJ
+
+		cTexto := "Informação ao PCP: entrega cancelada no arquivo (quantidade zero) para o pedido " + aItensPed[ nI ][ 1 ] + "/item " + ;
+			aItensPed[ nI ][ 2 ] + " (produto " + allTrim( cProduto ) + ", entrega " + DToC( dEntrega ) + "). O pedido não foi alterado."
+		cTexto += CRLF + "  Qtd. do pedido: " + u_qtdMGR( aItensPed[ nI ][ 3 ] )
+		cTexto += CRLF + "  Qtd. faturada: " + u_qtdMGR( aItensPed[ nI ][ 4 ] )
+
+		if len( aOPs ) == 0
+			cTexto += CRLF + "  OP vinculada: nenhuma"
+		else
+			if len( aAbertas ) > 0
+				cTexto += CRLF + "  OP em aberto: " + juntaTexto( aAbertas, ", " )
+			endif
+
+			if len( aEncerradas ) > 0
+				cTexto += CRLF + "  OP encerrada: " + juntaTexto( aEncerradas, ", " )
+			endif
+
+			cTexto += CRLF + "  Qtd. da OP: " + u_qtdMGR( nQtdOP )
+			cTexto += CRLF + "  Qtd. produzida: " + u_qtdMGR( nQtdProd )
+		endif
+
+		aAdd( aRet, { cTexto, .T. } )
+	next nI
+return aRet
+
+/*/{Protheus.doc} buscaCliente
+	Cliente da SA1 desta empresa/filial pelo A1_ZIDEDI (seção 1.5).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cCodCli, character, código do cliente no EDI (campo 6)
+	@return array, Recnos dos clientes encontrados
+/*/
+static function buscaCliente( cCodCli as character ) as array
+	local aRet			:= {}	as array
+	local cQuery		:= ""	as character
+	local cAliasSA1		:= ""	as character
+	local oStatement	:= nil	as object
+
+	cQuery := "SELECT"														+ CRLF
+	cQuery += "	SA1.R_E_C_N_O_	SA1RECNO"									+ CRLF
+	cQuery += "FROM " + retSQLName( "SA1" ) + " SA1"						+ CRLF
+	cQuery += "WHERE"														+ CRLF
+	cQuery += "		SA1.D_E_L_E_T_	=	' '"								+ CRLF
+	cQuery += "	AND SA1.A1_FILIAL	=	?"									+ CRLF
+	cQuery += "	AND SA1.A1_ZIDEDI	=	?"									+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString( 1, FWxFilial( "SA1" )												) // A1_FILIAL
+	oStatement:setString( 2, padR( cCodCli, getSX3Cache( "A1_ZIDEDI", "X3_TAMANHO" ) )	) // A1_ZIDEDI
+
+	cAliasSA1 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	while !( cAliasSA1 )->( EOF() )
+		aAdd( aRet, ( cAliasSA1 )->SA1RECNO )
+		( cAliasSA1 )->( DBSkip() )
+	enddo
+
+	( cAliasSA1 )->( DBCloseArea() )
+
+	DBSelectArea( "SA1" )
+return aRet
+
+/*/{Protheus.doc} buscaPedidoGerado
+	Pedido gerado pelo arquivo para o grupo, em qualquer filial da empresa
+	(idempotência, camada 2 - REQ-011; única consulta sem filtro de filial - GUD-003).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cIdZZ0, character, ZZ0_ID do arquivo
+	@param cPedCli, character, pedido do cliente (C5_ZPEDIDO)
+	@param cCliente, character, código do cliente
+	@param cLoja, character, loja do cliente
+	@return array, { C5_FILIAL, C5_NUM } ou vazio
+/*/
+static function buscaPedidoGerado( cIdZZ0 as character, cPedCli as character, cCliente as character, cLoja as character ) as array
+	local aRet			:= {}	as array
+	local cQuery		:= ""	as character
+	local cAliasSC5		:= ""	as character
+	local oStatement	:= nil	as object
+
+	cQuery := "SELECT"														+ CRLF
+	cQuery += "	SC5.C5_FILIAL	,"											+ CRLF
+	cQuery += "	SC5.C5_NUM"													+ CRLF
+	cQuery += "FROM " + retSQLName( "SC5" ) + " SC5"						+ CRLF
+	cQuery += "WHERE"														+ CRLF
+	cQuery += "		SC5.D_E_L_E_T_	=	' '"								+ CRLF
+	cQuery += "	AND SC5.C5_ZIDZZ0	=	?"									+ CRLF
+	cQuery += "	AND SC5.C5_ZPEDIDO	=	?"									+ CRLF
+	cQuery += "	AND SC5.C5_CLIENTE	=	?"									+ CRLF
+	cQuery += "	AND SC5.C5_LOJACLI	=	?"									+ CRLF
+	cQuery += "ORDER BY"													+ CRLF
+	cQuery += "	SC5.R_E_C_N_O_"												+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString( 1, padR( cIdZZ0, getSX3Cache( "C5_ZIDZZ0", "X3_TAMANHO" ) )				) // C5_ZIDZZ0
+	oStatement:setString( 2, padR( allTrim( cPedCli ), getSX3Cache( "C5_ZPEDIDO", "X3_TAMANHO" ) )	) // C5_ZPEDIDO
+	oStatement:setString( 3, cCliente																	) // C5_CLIENTE
+	oStatement:setString( 4, cLoja																		) // C5_LOJACLI
+
+	cAliasSC5 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	if !( cAliasSC5 )->( EOF() )
+		aRet := { ( cAliasSC5 )->C5_FILIAL, ( cAliasSC5 )->C5_NUM }
+	endif
+
+	( cAliasSC5 )->( DBCloseArea() )
+return aRet
+
+/*/{Protheus.doc} buscaProdutoSA7
+	Produtos da amarração Produto x Cliente (SA7, índice 3:
+	A7_FILIAL+A7_CLIENTE+A7_LOJA+A7_CODCLI) para o item do cliente (DEF-012).
+	O cliente deve estar posicionado na SA1.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cItemCli, character, código do item do cliente (campo 24)
+	@return array, produtos distintos encontrados
+/*/
+static function buscaProdutoSA7( cItemCli as character ) as array
+	local aAreaSA7	:= SA7->( fwGetArea() )									as array
+	local aRet		:= {}													as array
+	local cChave	:= ""													as character
+
+	cChave := FWxFilial( "SA7" ) + SA1->A1_COD + SA1->A1_LOJA + padR( cItemCli, getSX3Cache( "A7_CODCLI", "X3_TAMANHO" ) )
+
+	DBSelectArea( "SA7" )
+	SA7->( DBSetOrder( 3 ) ) // A7_FILIAL+A7_CLIENTE+A7_LOJA+A7_CODCLI
+
+	if SA7->( MsSeek( cChave ) )
+		while !SA7->( EOF() ) .and. SA7->( A7_FILIAL + A7_CLIENTE + A7_LOJA + A7_CODCLI ) == cChave
+			if aScan( aRet, { |x| x == SA7->A7_PRODUTO } ) == 0
+				aAdd( aRet, SA7->A7_PRODUTO )
+			endif
+			SA7->( DBSkip() )
+		enddo
+	endif
+
+	fwRestArea( aAreaSA7 )
+return aRet
+
+/*/{Protheus.doc} produtoAtivo
+	Confere se o produto existe na SB1 e não está bloqueado.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cProduto, character, código do produto
+	@return logical, .T. quando o produto existe e está desbloqueado
+/*/
+static function produtoAtivo( cProduto as character ) as logical
+	local aAreaSB1	:= SB1->( fwGetArea() )	as array
+	local lRet		:= .F.					as logical
+
+	DBSelectArea( "SB1" )
+	SB1->( DBSetOrder( 1 ) ) // B1_FILIAL+B1_COD
+
+	if SB1->( MsSeek( FWxFilial( "SB1" ) + cProduto ) )
+		lRet := SB1->B1_MSBLQL <> "1"
+	endif
+
+	fwRestArea( aAreaSB1 )
+return lRet
+
+/*/{Protheus.doc} buscaItensPedido
+	Itens de Pedido de Venda gerados via EDI com o mesmo cliente, produto e data de entrega
+	(REQ-017, TASK-042): C5_ZIDZZ0 preenchido e diferente do arquivo atual, sem eliminação
+	por resíduo (C6_BLQ <> 'R'). O cliente deve estar posicionado na SA1.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cProduto, character, produto
+	@param dEntrega, date, data de entrega (campo 27)
+	@param cIdZZ0, character, ZZ0_ID do arquivo atual
+	@return array, { C6_NUM, C6_ITEM, C6_QTDVEN, C6_QTDENT } por item
+/*/
+static function buscaItensPedido( cProduto as character, dEntrega as date, cIdZZ0 as character ) as array
+	local aRet			:= {}	as array
+	local cQuery		:= ""	as character
+	local cAliasSC6		:= ""	as character
+	local oStatement	:= nil	as object
+
+	cQuery := "SELECT"														+ CRLF
+	cQuery += "	SC6.C6_NUM		,"											+ CRLF
+	cQuery += "	SC6.C6_ITEM		,"											+ CRLF
+	cQuery += "	SC6.C6_QTDVEN	,"											+ CRLF
+	cQuery += "	SC6.C6_QTDENT"												+ CRLF
+	cQuery += "FROM " + retSQLName( "SC6" ) + " SC6"						+ CRLF
+	cQuery += "INNER JOIN " + retSQLName( "SC5" ) + " SC5"					+ CRLF
+	cQuery += "ON"															+ CRLF
+	cQuery += "		SC5.D_E_L_E_T_	=	' '"								+ CRLF
+	cQuery += "	AND SC5.C5_FILIAL	=	SC6.C6_FILIAL"						+ CRLF
+	cQuery += "	AND SC5.C5_NUM		=	SC6.C6_NUM"							+ CRLF
+	cQuery += "WHERE"														+ CRLF
+	cQuery += "		SC6.D_E_L_E_T_	=	' '"								+ CRLF
+	cQuery += "	AND SC6.C6_FILIAL	=	?"									+ CRLF
+	cQuery += "	AND SC6.C6_CLI		=	?"									+ CRLF
+	cQuery += "	AND SC6.C6_LOJA		=	?"									+ CRLF
+	cQuery += "	AND SC6.C6_PRODUTO	=	?"									+ CRLF
+	cQuery += "	AND SC6.C6_ENTREG	=	?"									+ CRLF
+	cQuery += "	AND SC6.C6_BLQ		<>	'R'"								+ CRLF
+	cQuery += "	AND SC5.C5_ZIDZZ0	<>	' '"								+ CRLF
+	cQuery += "	AND SC5.C5_ZIDZZ0	<>	?"									+ CRLF
+	cQuery += "ORDER BY"													+ CRLF
+	cQuery += "	SC6.C6_NUM, SC6.C6_ITEM"									+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString( 1, FWxFilial( "SC6" )											) // C6_FILIAL
+	oStatement:setString( 2, SA1->A1_COD												) // C6_CLI
+	oStatement:setString( 3, SA1->A1_LOJA												) // C6_LOJA
+	oStatement:setString( 4, cProduto													) // C6_PRODUTO
+	oStatement:setString( 5, DToS( dEntrega )											) // C6_ENTREG
+	oStatement:setString( 6, padR( cIdZZ0, getSX3Cache( "C5_ZIDZZ0", "X3_TAMANHO" ) )	) // C5_ZIDZZ0
+
+	cAliasSC6 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	while !( cAliasSC6 )->( EOF() )
+		aAdd( aRet, { ( cAliasSC6 )->C6_NUM, ( cAliasSC6 )->C6_ITEM, ( cAliasSC6 )->C6_QTDVEN, ( cAliasSC6 )->C6_QTDENT } )
+		( cAliasSC6 )->( DBSkip() )
+	enddo
+
+	( cAliasSC6 )->( DBCloseArea() )
+return aRet
+
+/*/{Protheus.doc} buscaOPs
+	Ordens de Produção vinculadas ao pedido + item (DEF-045), somente leitura (CON-010).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cPedido, character, número do pedido
+	@param cItem, character, item do pedido
+	@return array, { C2_NUM+C2_ITEM+C2_SEQUEN, C2_QUANT, C2_QUJE, C2_PERDA, C2_DATRF } por OP
+/*/
+static function buscaOPs( cPedido as character, cItem as character ) as array
+	local aRet			:= {}	as array
+	local cQuery		:= ""	as character
+	local cAliasSC2		:= ""	as character
+	local oStatement	:= nil	as object
+
+	cQuery := "SELECT"														+ CRLF
+	cQuery += "	SC2.C2_NUM		,"											+ CRLF
+	cQuery += "	SC2.C2_ITEM		,"											+ CRLF
+	cQuery += "	SC2.C2_SEQUEN	,"											+ CRLF
+	cQuery += "	SC2.C2_QUANT	,"											+ CRLF
+	cQuery += "	SC2.C2_QUJE		,"											+ CRLF
+	cQuery += "	SC2.C2_PERDA	,"											+ CRLF
+	cQuery += "	SC2.C2_DATRF"												+ CRLF
+	cQuery += "FROM " + retSQLName( "SC2" ) + " SC2"						+ CRLF
+	cQuery += "WHERE"														+ CRLF
+	cQuery += "		SC2.D_E_L_E_T_	=	' '"								+ CRLF
+	cQuery += "	AND SC2.C2_FILIAL	=	?"									+ CRLF
+	cQuery += "	AND SC2.C2_PEDIDO	=	?"									+ CRLF
+	cQuery += "	AND SC2.C2_ITEMPV	=	?"									+ CRLF
+	cQuery += "ORDER BY"													+ CRLF
+	cQuery += "	SC2.C2_NUM, SC2.C2_ITEM, SC2.C2_SEQUEN"						+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString( 1, FWxFilial( "SC2" )	) // C2_FILIAL
+	oStatement:setString( 2, cPedido				) // C2_PEDIDO
+	oStatement:setString( 3, cItem					) // C2_ITEMPV
+
+	cAliasSC2 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	while !( cAliasSC2 )->( EOF() )
+		aAdd( aRet, { ;
+			( cAliasSC2 )->C2_NUM + ( cAliasSC2 )->C2_ITEM + ( cAliasSC2 )->C2_SEQUEN	, ;
+			( cAliasSC2 )->C2_QUANT														, ;
+			( cAliasSC2 )->C2_QUJE														, ;
+			( cAliasSC2 )->C2_PERDA														, ;
+			allTrim( ( cAliasSC2 )->C2_DATRF )											} )
+		( cAliasSC2 )->( DBSkip() )
+	enddo
+
+	( cAliasSC2 )->( DBCloseArea() )
+return aRet
+
+/*/{Protheus.doc} erroExecAuto
+	Texto do erro do último MSExecAuto (getAutoGRLog - PAT-003).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return character, mensagens de erro
+/*/
+static function erroExecAuto() as character
+	local aErro	:= getAutoGRLog()	as array
+	local cErro	:= ""				as character
+	local nI	:= 0				as numeric
+
+	for nI := 1 to len( aErro )
+		cErro += allTrim( aErro[ nI ] ) + CRLF
+	next nI
+
+	if empty( cErro )
+		cErro := "Erro não detalhado pela rotina MATA410"
+	endif
+return allTrim( cErro )
+
+/*/{Protheus.doc} listaItens
+	Lista "pedido/item" dos itens encontrados (DEF-048).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aItensPed, array, itens { C6_NUM, C6_ITEM, ... }
+	@return character, texto
+/*/
+static function listaItens( aItensPed as array ) as character
+	local aTexto	:= {}	as array
+	local nI		:= 0	as numeric
+
+	for nI := 1 to len( aItensPed )
+		aAdd( aTexto, aItensPed[ nI ][ 1 ] + "/" + aItensPed[ nI ][ 2 ] )
+	next nI
+return juntaTexto( aTexto, ", " )
+
+/*/{Protheus.doc} juntaTexto
+	Junta os textos de um array com o separador informado (textos tratados com AllTrim).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aTexto, array, textos
+	@param cSeparador, character, separador
+	@return character, texto
+/*/
+static function juntaTexto( aTexto as array, cSeparador as character ) as character
+	local cRet	:= ""	as character
+	local nI	:= 0	as numeric
+
+	for nI := 1 to len( aTexto )
+		cRet += iif( nI > 1, cSeparador, "" ) + allTrim( aTexto[ nI ] )
+	next nI
+return cRet
+
+/*/{Protheus.doc} addErroUnico
+	Acrescenta a mensagem às inconsistências do grupo, sem repetir.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aErros, array, inconsistências (por referência)
+	@param cMensagem, character, mensagem
+/*/
+static function addErroUnico( aErros as array, cMensagem as character )
+	if aScan( aErros, { |x| x == cMensagem } ) == 0
+		aAdd( aErros, cMensagem )
+	endif
+return

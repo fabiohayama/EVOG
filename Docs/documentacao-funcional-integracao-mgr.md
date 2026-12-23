@@ -2,9 +2,9 @@
 
 **Cliente:** Evog
 **Processo:** Recepção da programação de entregas (EDI) e geração e alteração automática de Pedidos de Venda
-**Versão do documento:** 1.14 — 23/12/2026
-**Base:** plano de implementação `Docs/feature-integracao-mgr-1.md`, versão 1.20
-**Situação:** especificação revisada com as respostas de 22/12/2026 (confirmadas a "OP nova", as regras da OP em aberto e a ordem no PCP; aceita a PEND-038: os arquivos com informação ao PCP ficam marcados no monitor, com a coluna **Inf. PCP** e o filtro **Informação ao PCP**, até o PCP escolher a nova opção **Informação tratada**; confirmadas as regras de OP com mais de uma OP no item e de perda e as da entrega faturada; definido o parâmetro `MV_ALTPED` = `S`, com que a entrega faturada por completo que volta com quantidade maior é alterada; definida a entrega com quantidade zero como cancelamento, informado no monitor com o pedido, a OP e a quantidade produzida, com as regras confirmadas — seção 6.11; aceita a opção **Desfazer informação tratada**, com as regras confirmadas; mantida a regra da entrega que deixa de vir no arquivo), aguardando aprovação do cliente. Não há definição de negócio pendente; as ações da Evog estão na seção 18. Os objetos descritos aqui ainda não foram desenvolvidos.
+**Versão do documento:** 1.15 — 23/12/2026
+**Base:** plano de implementação `Docs/feature-integracao-mgr-1.md`, versão 1.21
+**Situação:** especificação revisada com as respostas de 22/12/2026 (confirmadas a "OP nova", as regras da OP em aberto e a ordem no PCP; aceita a PEND-038: os arquivos com informação ao PCP ficam marcados no monitor, com a coluna **Inf. PCP** e o filtro **Informação ao PCP**, até o PCP escolher a nova opção **Informação tratada**; confirmadas as regras de OP com mais de uma OP no item e de perda e as da entrega faturada; definido o parâmetro `MV_ALTPED` = `S`, com que a entrega faturada por completo que volta com quantidade maior é alterada; definida a entrega com quantidade zero como cancelamento, informado no monitor com o pedido, a OP e a quantidade produzida, com as regras confirmadas — seção 6.11; aceita a opção **Desfazer informação tratada**, com as regras confirmadas; mantida a regra da entrega que deixa de vir no arquivo), aguardando aprovação do cliente. Não há definição de negócio pendente; as ações da Evog estão na seção 18 (dados de acesso à MGRNET recebidos e validados em 23/12/2026). Os objetos descritos aqui ainda não foram desenvolvidos.
 
 ---
 
@@ -1182,7 +1182,7 @@ Os campos da SA1 e da SC5 são criados nas empresas `01` e `02`. Os campos da SC
 | GK_MGRURL | Caractere | `https://api.mgrnet.com.br` | URL base da API MGRNET | Empresa central |
 | GK_MGRUSR | Caractere | (vazio) | Usuário na plataforma MGRNET | Empresa central |
 | GK_MGRPSW | Caractere | (vazio) | Senha na plataforma MGRNET | Empresa central |
-| GK_MGRVER | Caractere | (vazio) | Identificação do cliente na API (`Client.<código>.1`) | Empresa central |
+| GK_MGRVER | Caractere | (vazio) | Identificação do cliente na API (`Client.<código>.1`); na Evog, `Client.3566.1` | Empresa central |
 | GK_MGRTENT | Numérico | `3` | Número de tentativas por chamada à API | Empresa central |
 | GK_MGRTPRL | Caractere | `1,2` | Tipos de release que geram pedido (1=DELFOR, 2=DELJIT, 3=Atraso). Padrão: DELFOR e DELJIT. Tirar o `1` volta a descartar o DELFOR, sem alterar fonte | Empresa central |
 | GK_MGROPER | Caractere | (vazio) | Tipo de operação da TES Inteligente usado nos pedidos EDI | Cada filial produtora (`0101`, `0102`, `0201`) |
@@ -1252,7 +1252,7 @@ Lista de conferência para a implantação. Cadastros corretamente preenchidos s
 
 **Empresa central (`01`/`01`)**
 
-- [ ] Parâmetros `GK_MGRUSR`, `GK_MGRPSW` e `GK_MGRVER` preenchidos com os dados de acesso da MGRNET.
+- [ ] Parâmetros `GK_MGRUSR`, `GK_MGRPSW` e `GK_MGRVER` preenchidos com os dados de acesso da MGRNET, recebidos em 23/12/2026 (`GK_MGRVER` = `Client.3566.1`; usuário e senha com o responsável pela implantação, fora desta documentação).
 - [ ] Todo cliente EDI cadastrado com **Cod.Cli EDI** (`A1_ZIDEDI`) e **Emp/Fil Prod** (`A1_ZFILPRD`), inclusive os atendidos só pela empresa `02`. Nessa empresa, o cadastro serve só de DE-PARA e pode estar bloqueado.
 
 **Cada empresa/filial produtora (`0101`, `0102`, `0201`)**
@@ -1407,8 +1407,8 @@ Os cenários completos (TEST-001 a TEST-059) estão na seção 6 do plano de imp
 
 **Ações da Evog** (PEND-010, em aberto), previstas depois da aprovação desta documentação:
 
-- Usuário, senha e identificação (`version`) da MGRNET.
-- Teste da API com o formato real das respostas, de preferência com um DELJIT e um DELFOR.
+- ~~Usuário, senha e identificação (`version`) da MGRNET.~~ Recebidos em 23/12/2026: código da Evog na MGRNET `3566`, identificação `Client.3566.1`. O acesso foi validado com a consulta de arquivos disponíveis, que respondeu com sucesso e listou um arquivo de 21/12/2026.
+- Teste da API com o formato real das respostas, de preferência com um DELJIT e um DELFOR. Parcial: a consulta de arquivos confirmou o formato da lista; faltam o download de um arquivo e a resposta com a conta sem arquivos.
 - Liberação da saída HTTPS do servidor para a MGRNET.
 - Conferência, no dicionário da Evog, de que os nomes de tabelas e campos acima estão livres.
 
@@ -1416,7 +1416,7 @@ A consulta à MGRNET sobre receber só DELJIT deixou de ser necessária: o DELFO
 
 ## 19. Principais decisões registradas
 
-O histórico completo (DEF-001 a DEF-060) está no plano de implementação, seção "Revisões".
+O histórico completo (DEF-001 a DEF-061) está no plano de implementação, seção "Revisões".
 
 | Tema | Decisão | Ref. |
 |---|---|---|
@@ -1477,7 +1477,7 @@ O histórico completo (DEF-001 a DEF-060) está no plano de implementação, se�
 
 ## 21. Referências
 
-- `Docs/feature-integracao-mgr-1.md` — plano de implementação (v1.20), com requisitos, tarefas, testes e histórico de decisões.
+- `Docs/feature-integracao-mgr-1.md` — plano de implementação (v1.21), com requisitos, tarefas, testes e histórico de decisões.
 - `Docs/MGRNET_APIs_Recepcao_Envio_de_Arquivos_v01.pdf` — contrato das APIs da MGRNET.
 - `Docs/Layouts_Completo_Jun2026v1.pdf` — layouts da MGRNET (seção 5.1).
 - `Docs/Layouts_Jan2024v1 - 5.3 - Planilha - Detalhamento - DELJIT^MDELFOR LIQ.xlsx` — detalhamento do layout 5.3 enviado pela MGR, com a orientação sobre cancelamento de entregas (aba "Estrutura - Detalhes"; PEND-030, respondida em 22/12/2026).
@@ -1504,3 +1504,4 @@ O histórico completo (DEF-001 a DEF-060) está no plano de implementação, se�
 | 1.12 | 22/12/2026 | Respostas de 22/12/2026: confirmado que todos os usuários do monitor podem usar a opção **Informação tratada**, e aceita uma opção para desfazer (DEF-058): nova opção **Desfazer informação tratada**, e a coluna Inf. PCP passa a mostrar **Tratada** no arquivo tratado. Mantida a regra da entrega que deixa de vir no arquivo: a integração não a trata, e a Evog elimina o pedido pelo processo normal (PEND-030, DEF-059). Protótipo da seção 6.8 com a lista mostrando Tratada e a nova Tela 6. Atualizadas as seções 3, 6.5, 6.11, 7, 9.1, 11 e 16 a 21. Novas regras a confirmar na seção 18. Base: plano v1.18 |
 | 1.13 | 22/12/2026 | Confirmadas em 22/12/2026 as duas regras do **Desfazer informação tratada** (DEF-060): o arquivo tratado mostra **Tratada** na coluna Inf. PCP, e o filtro continua só com os arquivos com Sim; o desfazer fica com todos os usuários do monitor, a qualquer momento e em qualquer status, e o Resultado registra quem desfez. Sem definição de negócio pendente; continuam as ações da Evog (seção 18). Atualizadas as seções 18 e 19. Base: plano v1.19 |
 | 1.14 | 23/12/2026 | Correção de consistência, sem definição nova: no ponto "Demanda acumulada" (seção 16), o item totalmente faturado saiu da lista de itens que não podem ser alterados. Desde a DEF-055 (`MV_ALTPED` = `S`, premissa P-17), esse item é alterado quando volta com quantidade maior (seção 6.9; ex.: 1.040 faturadas e arquivo com 1.200 → item com 1.200, 160 a entregar). Atualizada a seção 16. Base: plano v1.20 |
+| 1.15 | 23/12/2026 | Dados de acesso à MGRNET recebidos e validados (PEND-010, DEF-061): código da Evog `3566` e identificação `Client.3566.1` (seções 10, 14 e 18); usuário e senha não são registrados nesta documentação (seção 15). Continuam as demais ações da Evog. Base: plano v1.21 |

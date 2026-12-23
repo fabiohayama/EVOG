@@ -1,0 +1,517 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "fwbrowse.ch"
+#include "tlpp-core.th"
+
+#ifndef GETF_LOCALHARD
+	#define GETF_LOCALHARD 16
+#endif
+
+#define MGR_LOCK_PROCESSA	"MGR_PROCPED"
+#define MGR_TITULO			"Monitor da Integração MGR"
+
+static oBrwMGR := nil
+
+/*/{Protheus.doc} monitorMGR
+	Monitor da integração MGRNET (REQ-014): FWMBrowse da ZZ0 com legendas por status,
+	coluna e filtro "Informação ao PCP" (DEF-053) e as opções Visualizar, Reprocessar,
+	Importar arquivo, Informação tratada e Desfazer informação tratada.
+	Sem namespace: o menu vem do aRotina private, que o FWMBrowse usa no lugar do MenuDef.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function monitorMGR()
+	local aAreaX	:= fwGetArea()	as array
+
+	private aRotina		:= menuMGR()	as array
+	private cCadastro	:= MGR_TITULO	as character
+
+	oBrwMGR := FWMBrowse():New()
+	oBrwMGR:SetAlias( "ZZ0" )
+	oBrwMGR:SetDescription( MGR_TITULO )
+
+	oBrwMGR:AddLegend( "ZZ0_STATUS == 'P'", "YELLOW"	, "Pendente"		)
+	oBrwMGR:AddLegend( "ZZ0_STATUS == 'I'", "GREEN"		, "Integrado"		)
+	oBrwMGR:AddLegend( "ZZ0_STATUS == 'E'", "RED"		, "Erro"			)
+	oBrwMGR:AddLegend( "ZZ0_STATUS == 'D'", "BLUE"		, "Desconsiderado"	)
+
+	// Filtro pronto: só os arquivos com Sim (os Tratados ficam de fora - DEF-058)
+	oBrwMGR:AddFilter( "Informação ao PCP", "ZZ0_INFPCP == 'S'" )
+
+	oBrwMGR:Activate()
+
+	oBrwMGR := nil
+
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} menuMGR
+	Opções do monitor (TASK-032).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return array, aRotina
+/*/
+static function menuMGR() as array
+	local aMenu := {} as array
+
+	aAdd( aMenu, { "Visualizar"						, "U_visualizarMGR"			, 0, 2, 0, Nil } )
+	aAdd( aMenu, { "Reprocessar"					, "U_reprocessarMGR"		, 0, 4, 0, Nil } )
+	aAdd( aMenu, { "Importar arquivo"				, "U_importarArquivoMGR"	, 0, 3, 0, Nil } )
+	aAdd( aMenu, { "Informação tratada"				, "U_infoTratadaMGR"		, 0, 4, 0, Nil } )
+	aAdd( aMenu, { "Desfazer informação tratada"	, "U_desfazTratadaMGR"		, 0, 4, 0, Nil } )
+return aMenu
+
+/*/{Protheus.doc} visualizarMGR
+	Visualização do arquivo (Tela 2 do protótipo, seção 6.8): pastas Arquivo, Resultado,
+	Conteúdo e Base64 e, abaixo, a grade Pedidos gerados (ZZ1). Somente consulta.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function visualizarMGR()
+	local aAreaX		:= fwGetArea()									as array
+	local aAreaZZ0		:= ZZ0->( fwGetArea() )							as array
+	local aSize			:= FWGetDialogSize( oMainWnd )					as array
+	local aCampos		:= {}											as array
+	local aPedidos		:= {}											as array
+	local cResultado	:= ZZ0->ZZ0_RESULT								as character
+	local cConteudo		:= ZZ0->ZZ0_TEXTO								as character
+	local cBase64		:= ZZ0->ZZ0_BASE64								as character
+	local nRecno		:= ZZ0->( Recno() )								as numeric
+	local oDlg			:= nil											as object
+	local oLayer		:= nil											as object
+	local oPnlCima		:= nil											as object
+	local oPnlBaixo		:= nil											as object
+	local oPnlBotao		:= nil											as object
+	local oFolder		:= nil											as object
+	local oFonte		:= TFont():New( "Courier New", , -12 )			as object
+	local oBrwZZ1		:= nil											as object
+	local oEnch			:= nil											as object
+	local oColuna		:= nil
+
+	if ZZ0->( EOF() )
+		fwAlertInfo( "Nenhum arquivo selecionado.", MGR_TITULO )
+		return
+	endif
+
+	// Campos da pasta Arquivo: todos os campos usados da ZZ0, exceto os memos
+	aCampos := camposArquivo()
+	aPedidos := TabelaZZ0MGR():listaPedidos( ZZ0->ZZ0_ID )
+
+	RegToMemory( "ZZ0", .F., .F. )
+
+	DEFINE MSDIALOG oDlg TITLE MGR_TITULO + " - Visualizar" FROM aSize[ 1 ], aSize[ 2 ] TO aSize[ 3 ], aSize[ 4 ] PIXEL
+
+	oLayer := FWLayer():New()
+	oLayer:Init( oDlg, .F., .T. )
+
+	oLayer:AddLine( "CIMA"	, 62, .F. )
+	oLayer:AddCollumn( "ALL", 100, .F., "CIMA" )
+
+	oLayer:AddLine( "BAIXO"	, 30, .F. )
+	oLayer:AddCollumn( "ALL", 100, .F., "BAIXO" )
+
+	oLayer:AddLine( "BOTAO"	, 8, .F. )
+	oLayer:AddCollumn( "ALL", 100, .F., "BOTAO" )
+
+	oPnlCima	:= oLayer:GetColPanel( "ALL", "CIMA" )
+	oPnlBaixo	:= oLayer:GetColPanel( "ALL", "BAIXO" )
+	oPnlBotao	:= oLayer:GetColPanel( "ALL", "BOTAO" )
+
+	// Pastas do arquivo
+	oFolder := TFolder():New( 0, 0, { "Arquivo", "Resultado", "Conteúdo", "Base64" }, , oPnlCima, , , , .T., , 100, 100 )
+	oFolder:Align := CONTROL_ALIGN_ALLCLIENT
+
+	// Arquivo: campos da ZZ0 (somente visualização)
+	oEnch := MsMGet():New( "ZZ0", nRecno, 2, , , , aCampos, { 0, 0, 100, 100 }, {}, , , , , oFolder:aDialogs[ 1 ], , .T. )
+	oEnch:oBox:Align := CONTROL_ALIGN_ALLCLIENT
+
+	// Resultado, Conteúdo e Base64: texto somente leitura
+	novoTexto( oFolder:aDialogs[ 2 ], cResultado	, nil		)
+	novoTexto( oFolder:aDialogs[ 3 ], cConteudo		, oFonte	)
+	novoTexto( oFolder:aDialogs[ 4 ], cBase64		, oFonte	)
+
+	// Pedidos gerados pelo arquivo (ZZ1)
+	if len( aPedidos ) == 0
+		TSay():New( 5, 5, { || "Pedidos gerados: nenhum pedido novo gerado por este arquivo (as alterações de pedidos estão na pasta Resultado)." }, ;
+			oPnlBaixo, , , , , , .T., , , 600, 12 )
+	else
+		oBrwZZ1 := FWBrowse():New()
+		oBrwZZ1:SetOwner( oPnlBaixo )
+		oBrwZZ1:SetDescription( "Pedidos gerados" )
+		oBrwZZ1:SetDataArray()
+		oBrwZZ1:SetArray( aPedidos )
+		oBrwZZ1:DisableConfig()
+		oBrwZZ1:DisableReport()
+		oBrwZZ1:SetProfileID( "MGRZZ1" )
+
+		ADD COLUMN oColuna DATA { || aPedidos[ oBrwZZ1:At() ][ 1 ] }			TITLE "Cod.Cli EDI"		SIZE 14 OF oBrwZZ1
+		ADD COLUMN oColuna DATA { || aPedidos[ oBrwZZ1:At() ][ 2 ] }			TITLE "Pedido EDI"		SIZE 12 OF oBrwZZ1
+		ADD COLUMN oColuna DATA { || aPedidos[ oBrwZZ1:At() ][ 3 ] }			TITLE "Emp. Pedido"		SIZE 04 OF oBrwZZ1
+		ADD COLUMN oColuna DATA { || aPedidos[ oBrwZZ1:At() ][ 4 ] }			TITLE "Fil. Pedido"		SIZE 06 OF oBrwZZ1
+		ADD COLUMN oColuna DATA { || aPedidos[ oBrwZZ1:At() ][ 5 ] }			TITLE "Pedido"			SIZE 06 OF oBrwZZ1
+		ADD COLUMN oColuna DATA { || DToC( aPedidos[ oBrwZZ1:At() ][ 6 ] ) }	TITLE "Dt Inclusao"		SIZE 10 OF oBrwZZ1
+		ADD COLUMN oColuna DATA { || aPedidos[ oBrwZZ1:At() ][ 7 ] }			TITLE "Hr Inclusao"		SIZE 08 OF oBrwZZ1
+
+		oBrwZZ1:Activate()
+	endif
+
+	TButton():New( 2, 5, "Fechar", oPnlBotao, { || oDlg:End() }, 50, 14, , , , .T. )
+
+	ACTIVATE MSDIALOG oDlg CENTERED
+
+	fwRestArea( aAreaZZ0 )
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} reprocessarMGR
+	Reprocessa o arquivo com Erro (TASK-033): avisa quando já existe arquivo mais recente do
+	mesmo remetente integrado (DEF-047, RISK-020), pede confirmação e chama a Etapa 2 só
+	para o arquivo. Usa a mesma trava do Schedule, para não processar junto com ele.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function reprocessarMGR()
+	local aAreaX	:= fwGetArea()					as array
+	local aRecente	:= {}							as array
+	local cArquivo	:= allTrim( ZZ0->ZZ0_ARQUIV )	as character
+	local cIdZZ0	:= ZZ0->ZZ0_ID					as character
+	local nRecno	:= ZZ0->( Recno() )				as numeric
+
+	if ZZ0->ZZ0_STATUS <> "E"
+		fwAlertError( "Somente registros com erro podem ser reprocessados", "Não permitido" )
+		return
+	endif
+
+	aRecente := arquivoMaisRecente( nRecno )
+
+	if len( aRecente ) > 0
+		if !FWAlertYesNo( "Existe arquivo mais recente do mesmo remetente já integrado: " + aRecente[ 1 ] + ", de " + DToC( aRecente[ 2 ] ) + "." + CRLF + ;
+				"Reprocessar este arquivo pode voltar quantidades antigas nos pedidos. Confirma?", "Reprocessar" )
+			fwRestArea( aAreaX )
+			return
+		endif
+	endif
+
+	if !FWAlertYesNo( "Confirma o reprocessamento do arquivo " + cArquivo + "?" + CRLF + "Pedidos já gerados ou alterados não se repetem.", "Reprocessar" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	if !lockByName( MGR_LOCK_PROCESSA, .F., .F. )
+		fwAlertWarning( "O processamento automático dos arquivos está em execução. Tente novamente em alguns minutos.", "Reprocessar" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	FWMsgRun( , { || u_processaPedidosMGR( cIdZZ0 ) }, "Aguarde", "Reprocessando o arquivo " + cArquivo + "..." )
+
+	unLockByName( MGR_LOCK_PROCESSA, .F., .F. )
+
+	ZZ0->( DBGoTo( nRecno ) )
+
+	if ZZ0->ZZ0_STATUS == "I"
+		fwAlertSuccess( "Arquivo " + cArquivo + " reprocessado." + CRLF + "Status: Integrado.", "Reprocessar" )
+	else
+		fwAlertWarning( "Arquivo " + cArquivo + " reprocessado." + CRLF + "Status: " + descStatus( ZZ0->ZZ0_STATUS ) + ". Veja a pasta Resultado em Visualizar.", "Reprocessar" )
+	endif
+
+	atualizaBrowse()
+
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} importarArquivoMGR
+	Importação manual de arquivo no layout 5.1 para contingência e testes (TASK-034):
+	copia o arquivo para GK_MGRIMP e grava na ZZ0 como Pendente, sem GUI e com remetente
+	MANUAL. A Etapa 2 processa o arquivo no próximo ciclo.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function importarArquivoMGR()
+	local aAreaX	:= fwGetArea()														as array
+	local cDirImp	:= allTrim( superGetMv( "GK_MGRIMP", .F., "\mgr\import\" ) )		as character
+	local cOrigem	:= ""																as character
+	local cNome		:= ""																as character
+	local cTexto	:= ""																as character
+	local cId		:= ""																as character
+	local jInfo		:= nil
+
+	cOrigem := cGetFile( "Arquivos texto (*.txt)|*.txt", "Selecione o arquivo EDI 5.1", 1, "C:\", .F., GETF_LOCALHARD )
+
+	if empty( cOrigem )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	if right( cDirImp, 1 ) <> "\"
+		cDirImp += "\"
+	endif
+
+	cNome := allTrim( subStr( cOrigem, rAt( "\", cOrigem ) + 1 ) )
+
+	if !u_criaDirMGR( cDirImp )
+		fwAlertError( "Não foi possível criar o diretório " + cDirImp + " no servidor.", "Importar arquivo" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	if !CpyT2S( cOrigem, cDirImp, .F. )
+		fwAlertError( "Falha na cópia do arquivo " + cNome + " para o servidor (" + cDirImp + ").", "Importar arquivo" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	cTexto := memoRead( cDirImp + cNome )
+
+	if empty( cTexto )
+		fwAlertError( "O arquivo " + cNome + " está vazio.", "Importar arquivo" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	jInfo := JsonObject():New()
+	jInfo[ "filename" ]	:= cNome
+	jInfo[ "sender" ]	:= "MANUAL"
+	jInfo[ "date" ]		:= DToS( Date() )
+	jInfo[ "empresa" ]	:= ""
+	jInfo[ "gui" ]		:= ""
+	jInfo[ "size" ]		:= len( cTexto )
+	jInfo[ "subject" ]	:= "IMPORTACAO MANUAL"
+
+	cId := TabelaZZ0MGR():incluiArquivo( jInfo, encode64( cTexto ) )
+
+	freeObj( jInfo )
+
+	if empty( cId )
+		fwAlertError( "Falha na gravação do arquivo " + cNome + " na tabela de arquivos EDI (ZZ0).", "Importar arquivo" )
+	else
+		fwAlertSuccess( "Arquivo " + cNome + " importado." + CRLF + "ID: " + cId + CRLF + "Status: Pendente (será processado no próximo ciclo).", "Importar arquivo" )
+	endif
+
+	atualizaBrowse()
+
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} infoTratadaMGR
+	Opção Informação tratada (TASK-046, DEF-054, DEF-058): troca a marcação Sim por Tratada,
+	e o arquivo sai do filtro Informação ao PCP. Não muda o status do arquivo.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function infoTratadaMGR()
+	local aAreaX	:= fwGetArea()										as array
+	local cArquivo	:= allTrim( ZZ0->ZZ0_ARQUIV )						as character
+	local cDtHrProc	:= DToS( ZZ0->ZZ0_DTPROC ) + ZZ0->ZZ0_HRPROC		as character
+	local nRecno	:= ZZ0->( Recno() )									as numeric
+
+	if ZZ0->ZZ0_INFPCP <> "S"
+		fwAlertError( "Somente arquivos com informação ao PCP podem ser marcados como tratados", "Não permitido" )
+		return
+	endif
+
+	if !FWAlertYesNo( "Marcar como tratada a informação ao PCP do arquivo " + cArquivo + "?" + CRLF + ;
+			"Último processamento: " + DToC( ZZ0->ZZ0_DTPROC ) + " " + allTrim( ZZ0->ZZ0_HRPROC ) + "." + CRLF + ;
+			"O arquivo sai do filtro Informação ao PCP.", "Informação tratada" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	if TabelaZZ0MGR():trataInfPCP( nRecno, cDtHrProc, allTrim( usrRetName( retCodUsr() ) ) )
+		fwAlertSuccess( "Informação ao PCP do arquivo " + cArquivo + " marcada como tratada.", "Informação tratada" )
+	else
+		fwAlertError( "O arquivo foi processado de novo enquanto a confirmação estava aberta. Confira a pasta Resultado antes de marcar a informação como tratada.", "Informação tratada" )
+	endif
+
+	atualizaBrowse()
+
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} desfazTratadaMGR
+	Opção Desfazer informação tratada (TASK-048, DEF-058, DEF-060): volta a marcação de
+	Tratada para Sim, e o arquivo volta ao filtro Informação ao PCP. Não muda o status.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function desfazTratadaMGR()
+	local aAreaX	:= fwGetArea()					as array
+	local cArquivo	:= allTrim( ZZ0->ZZ0_ARQUIV )	as character
+	local nRecno	:= ZZ0->( Recno() )				as numeric
+
+	if ZZ0->ZZ0_INFPCP <> "T"
+		fwAlertError( "Somente informações ao PCP já tratadas podem ser desfeitas", "Não permitido" )
+		return
+	endif
+
+	if !FWAlertYesNo( "Desfazer a informação tratada do arquivo " + cArquivo + "?" + CRLF + ;
+			"O arquivo volta para o filtro Informação ao PCP.", "Desfazer informação tratada" )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	if TabelaZZ0MGR():desfazInfPCP( nRecno, allTrim( usrRetName( retCodUsr() ) ) )
+		fwAlertSuccess( "Informação ao PCP do arquivo " + cArquivo + " de volta ao filtro Informação ao PCP.", "Desfazer informação tratada" )
+	else
+		fwAlertError( "A marcação do arquivo mudou enquanto a confirmação estava aberta. Confira a pasta Resultado.", "Desfazer informação tratada" )
+	endif
+
+	atualizaBrowse()
+
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} arquivoMaisRecente
+	Arquivo mais recente do mesmo remetente já integrado, posterior ao arquivo informado na
+	ordem da REQ-006 (DEF-047).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param nRecno, numeric, Recno do arquivo a reprocessar (ZZ0 posicionada)
+	@return array, { nome do arquivo, data da mensagem } ou vazio
+/*/
+static function arquivoMaisRecente( nRecno as numeric ) as array
+	local aRet			:= {}						as array
+	local cQuery		:= ""						as character
+	local cAliasZZ0		:= ""						as character
+	local cData			:= DToS( ZZ0->ZZ0_DATA )	as character
+	local cDatInc		:= DToS( ZZ0->ZZ0_DATINC )	as character
+	local cHrInc		:= ZZ0->ZZ0_HRINC			as character
+	local oStatement	:= nil						as object
+
+	cQuery := "SELECT"																			+ CRLF
+	cQuery += "	ZZ0.ZZ0_ARQUIV	,"																+ CRLF
+	cQuery += "	ZZ0.ZZ0_DATA"																	+ CRLF
+	cQuery += "FROM " + retSQLName( "ZZ0" ) + " ZZ0"											+ CRLF
+	cQuery += "WHERE"																			+ CRLF
+	cQuery += "		ZZ0.D_E_L_E_T_	=	' '"													+ CRLF
+	cQuery += "	AND ZZ0.ZZ0_FILIAL	=	?"														+ CRLF
+	cQuery += "	AND ZZ0.ZZ0_SENDER	=	?"														+ CRLF
+	cQuery += "	AND ZZ0.ZZ0_STATUS	=	'I'"													+ CRLF
+	cQuery += "	AND ("																			+ CRLF
+	cQuery += "			ZZ0.ZZ0_DATA > ?"														+ CRLF
+	cQuery += "		OR	( ZZ0.ZZ0_DATA = ? AND ZZ0.ZZ0_DATINC > ? )"							+ CRLF
+	cQuery += "		OR	( ZZ0.ZZ0_DATA = ? AND ZZ0.ZZ0_DATINC = ? AND ZZ0.ZZ0_HRINC > ? )"		+ CRLF
+	cQuery += "		OR	( ZZ0.ZZ0_DATA = ? AND ZZ0.ZZ0_DATINC = ? AND ZZ0.ZZ0_HRINC = ? AND ZZ0.R_E_C_N_O_ > ? )"	+ CRLF
+	cQuery += "	)"																			+ CRLF
+	cQuery += "ORDER BY"																		+ CRLF
+	cQuery += "	ZZ0.ZZ0_DATA DESC, ZZ0.ZZ0_DATINC DESC, ZZ0.ZZ0_HRINC DESC, ZZ0.R_E_C_N_O_ DESC"	+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString(	01, FWxFilial( "ZZ0" )	) // ZZ0_FILIAL
+	oStatement:setString(	02, ZZ0->ZZ0_SENDER		) // ZZ0_SENDER
+	oStatement:setString(	03, cData				)
+	oStatement:setString(	04, cData				)
+	oStatement:setString(	05, cDatInc				)
+	oStatement:setString(	06, cData				)
+	oStatement:setString(	07, cDatInc				)
+	oStatement:setString(	08, cHrInc				)
+	oStatement:setString(	09, cData				)
+	oStatement:setString(	10, cDatInc				)
+	oStatement:setString(	11, cHrInc				)
+	oStatement:setNumeric(	12, nRecno				)
+
+	cAliasZZ0 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	if !( cAliasZZ0 )->( EOF() )
+		aRet := { allTrim( ( cAliasZZ0 )->ZZ0_ARQUIV ), sToD( ( cAliasZZ0 )->ZZ0_DATA ) }
+	endif
+
+	( cAliasZZ0 )->( DBCloseArea() )
+
+	ZZ0->( DBGoTo( nRecno ) )
+return aRet
+
+/*/{Protheus.doc} camposArquivo
+	Campos da pasta Arquivo da visualização: campos usados da ZZ0, exceto os memos.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@return array, nomes dos campos
+/*/
+static function camposArquivo() as array
+	local aRet		:= {}										as array
+	local aCampos	:= FWSX3Util():GetAllFields( "ZZ0", .F. )	as array
+	local nI		:= 0										as numeric
+
+	for nI := 1 to len( aCampos )
+		if !( allTrim( aCampos[ nI ] ) $ "ZZ0_FILIAL/ZZ0_BASE64/ZZ0_TEXTO/ZZ0_RESULT" )
+			aAdd( aRet, allTrim( aCampos[ nI ] ) )
+		endif
+	next nI
+return aRet
+
+/*/{Protheus.doc} novoTexto
+	Cria um campo de texto multilinha somente leitura ocupando o painel.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param oOwner, object, painel/pasta dono
+	@param cTexto, character, texto exibido
+	@param oFonte, object, fonte (opcional, nil = fonte padrão)
+/*/
+static function novoTexto( oOwner, cTexto, oFonte )
+	local oMemo := nil
+
+	oMemo := TMultiGet():New( 0, 0, { |u| iif( pCount() > 0, cTexto := u, cTexto ) }, oOwner, 100, 100, oFonte, .T., , , , .T., , , , , , .T. )
+	oMemo:Align := CONTROL_ALIGN_ALLCLIENT
+return
+
+/*/{Protheus.doc} descStatus
+	Descrição do status do arquivo.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cStatus, character, P, I, E ou D
+	@return character, descrição
+/*/
+static function descStatus( cStatus as character ) as character
+	local cRet := "" as character
+
+	do case
+		case cStatus == "P"
+			cRet := "Pendente"
+		case cStatus == "I"
+			cRet := "Integrado"
+		case cStatus == "E"
+			cRet := "Erro"
+		case cStatus == "D"
+			cRet := "Desconsiderado"
+		otherwise
+			cRet := cStatus
+	endcase
+return cRet
+
+/*/{Protheus.doc} atualizaBrowse
+	Atualiza a lista do monitor ao voltar de uma ação (filtros e coluna Inf. PCP).
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+static function atualizaBrowse()
+	if valType( oBrwMGR ) == "O"
+		oBrwMGR:Refresh()
+	endif
+return

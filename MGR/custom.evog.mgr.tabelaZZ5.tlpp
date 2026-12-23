@@ -1,0 +1,128 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} TabelaZZ5MGR
+	Gravação e leitura do histórico de alterações do Pedido de Venda EDI (ZZ5 - DEF-042).
+	A ZZ5 tem o mesmo modo de compartilhamento da SC5 da empresa (DIC-005).
+	@type class
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+class TabelaZZ5MGR
+	static method inclui( cPedido as character, cItem as character, cProduto as character, dEntrega as date, nQtdAnt as numeric, nQtdFin as numeric, cRespon as character, cUsuario as character, cOrigem as character, cIdZZ0 as character )
+	static method lista( cPedido as character )
+endclass
+
+/*/{Protheus.doc} inclui
+	Inclui uma linha de histórico para um item de pedido alterado (REQ-021, REQ-023).
+	Na integração, é chamado dentro da transação do grupo (TASK-043).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cPedido, character, número do pedido (C5_NUM)
+	@param cItem, character, item do pedido (C6_ITEM)
+	@param cProduto, character, produto (C6_PRODUTO)
+	@param dEntrega, date, data de entrega (C6_ENTREG)
+	@param nQtdAnt, numeric, quantidade antes da alteração
+	@param nQtdFin, numeric, quantidade depois da alteração
+	@param cRespon, character, responsável (Processamento via EDI ou nome do usuário)
+	@param cUsuario, character, código do usuário (vazio no Schedule)
+	@param cOrigem, character, 1=Schedule EDI;2=Monitor EDI;3=Manual
+	@param cIdZZ0, character, ZZ0_ID do arquivo (vazio na alteração manual)
+	@return logical, .T. quando gravou
+/*/
+method inclui( cPedido as character, cItem as character, cProduto as character, dEntrega as date, nQtdAnt as numeric, nQtdFin as numeric, cRespon as character, cUsuario as character, cOrigem as character, cIdZZ0 as character ) class TabelaZZ5MGR
+	local aAreaX	:= fwGetArea()			as array
+	local aAreaZZ5	:= ZZ5->( fwGetArea() )	as array
+	local lOk		:= .F.					as logical
+
+	default cUsuario	:= ""
+	default cIdZZ0		:= ""
+
+	DBSelectArea( "ZZ5" )
+
+	if recLock( "ZZ5", .T. )
+		ZZ5->ZZ5_FILIAL	:= FWxFilial( "ZZ5" )
+		ZZ5->ZZ5_PEDIDO	:= cPedido
+		ZZ5->ZZ5_ITEM	:= cItem
+		ZZ5->ZZ5_PRODUT	:= cProduto
+		ZZ5->ZZ5_ENTREG	:= dEntrega
+		ZZ5->ZZ5_DATA	:= Date()
+		ZZ5->ZZ5_HORA	:= Time()
+		ZZ5->ZZ5_QTDANT	:= nQtdAnt
+		ZZ5->ZZ5_VARIAC	:= nQtdFin - nQtdAnt
+		ZZ5->ZZ5_QTDFIN	:= nQtdFin
+		ZZ5->ZZ5_RESPON	:= left( cRespon, getSX3Cache( "ZZ5_RESPON", "X3_TAMANHO" ) )
+		ZZ5->ZZ5_USUARI	:= cUsuario
+		ZZ5->ZZ5_ORIGEM	:= cOrigem
+		ZZ5->ZZ5_IDZZ0	:= cIdZZ0
+		ZZ5->( msUnlock() )
+		lOk := .T.
+	endif
+
+	fwRestArea( aAreaZZ5 )
+	fwRestArea( aAreaX )
+return lOk
+
+/*/{Protheus.doc} lista
+	Alterações do pedido na filial corrente, da mais recente para a mais antiga (REQ-022).
+	@type method
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cPedido, character, número do pedido (C5_NUM)
+	@return array, { ZZ5_DATA, ZZ5_HORA, ZZ5_ITEM, ZZ5_PRODUT, ZZ5_ENTREG, ZZ5_QTDANT, ZZ5_VARIAC, ZZ5_QTDFIN, ZZ5_RESPON } por alteração
+/*/
+method lista( cPedido as character ) class TabelaZZ5MGR
+	local aRet			:= {}		as array
+	local cQuery		:= ""		as character
+	local cAliasZZ5		:= ""		as character
+	local oStatement	:= nil		as object
+
+	cQuery := "SELECT"															+ CRLF
+	cQuery += "	ZZ5.ZZ5_DATA	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_HORA	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_ITEM	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_PRODUT	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_ENTREG	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_QTDANT	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_VARIAC	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_QTDFIN	,"												+ CRLF
+	cQuery += "	ZZ5.ZZ5_RESPON"													+ CRLF
+	cQuery += "FROM " + retSQLName( "ZZ5" ) + " ZZ5"							+ CRLF
+	cQuery += "WHERE"															+ CRLF
+	cQuery += "		ZZ5.D_E_L_E_T_	=	' '"									+ CRLF
+	cQuery += "	AND ZZ5.ZZ5_FILIAL	=	?"										+ CRLF
+	cQuery += "	AND ZZ5.ZZ5_PEDIDO	=	?"										+ CRLF
+	cQuery += "ORDER BY"														+ CRLF
+	cQuery += "	ZZ5.ZZ5_DATA DESC, ZZ5.ZZ5_HORA DESC, ZZ5.ZZ5_ITEM"				+ CRLF
+
+	oStatement := FWExecStatement():New( cQuery )
+	oStatement:setString( 1, FWxFilial( "ZZ5" )	) // ZZ5_FILIAL
+	oStatement:setString( 2, cPedido				) // ZZ5_PEDIDO
+
+	cAliasZZ5 := oStatement:openAlias()
+
+	oStatement:destroy()
+	oStatement := nil
+
+	while !( cAliasZZ5 )->( EOF() )
+		aAdd( aRet, { ;
+			sToD( ( cAliasZZ5 )->ZZ5_DATA )		, ;
+			( cAliasZZ5 )->ZZ5_HORA				, ;
+			( cAliasZZ5 )->ZZ5_ITEM				, ;
+			allTrim( ( cAliasZZ5 )->ZZ5_PRODUT )	, ;
+			sToD( ( cAliasZZ5 )->ZZ5_ENTREG )		, ;
+			( cAliasZZ5 )->ZZ5_QTDANT				, ;
+			( cAliasZZ5 )->ZZ5_VARIAC				, ;
+			( cAliasZZ5 )->ZZ5_QTDFIN				, ;
+			allTrim( ( cAliasZZ5 )->ZZ5_RESPON )	} )
+
+		( cAliasZZ5 )->( DBSkip() )
+	enddo
+
+	( cAliasZZ5 )->( DBCloseArea() )
+return aRet

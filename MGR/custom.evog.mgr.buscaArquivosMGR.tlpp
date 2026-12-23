@@ -1,0 +1,228 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "topconn.ch"
+#include "tbiconn.ch"
+#include "tlpp-core.th"
+
+#define MGR_LOCK_BUSCA	"MGR_BUSCAARQ"
+
+#define TOT_BAIXADOS	1
+#define TOT_GRAVADOS	2
+#define TOT_CONFIRMADOS	3
+#define TOT_ERROS		4
+
+/*/{Protheus.doc} jBuscaArquivosMGR
+	Etapa 1 da integração MGRNET executada por Job (appserver.ini).
+	Trava global, sem empresa e sem filial, porque a ZZ0 é compartilhada (DEF-018, DEF-029).
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param cEmpX, character, empresa central (padrão 01)
+	@param cFilX, character, filial central (padrão 01)
+/*/
+user function jBuscaArquivosMGR( cEmpX as character, cFilX as character )
+	default cEmpX := "01"
+	default cFilX := "01"
+
+	PREPARE ENVIRONMENT EMPRESA cEmpX FILIAL cFilX
+	setModulo( "SIGAFAT", "FAT" )
+
+	if lockByName( MGR_LOCK_BUSCA, .F., .F. )
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " ambiente preparado - Empresa " + cEmpX + " / Filial " + cFilX )
+
+		u_buscaArquivosMGR()
+
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " encerrando - Empresa " + cEmpX + " / Filial " + cFilX )
+
+		unLockByName( MGR_LOCK_BUSCA, .F., .F. )
+	else
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " rotina já está em execução - Empresa " + cEmpX + " / Filial " + cFilX )
+	endif
+
+	RESET ENVIRONMENT
+
+	DelClassIntf()
+return
+
+/*/{Protheus.doc} sBuscaArquivosMGR
+	Etapa 1 da integração MGRNET executada pelo Schedule do Protheus.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param aEmpFil, array, { empresa, filial } recebidos do Schedule
+/*/
+user function sBuscaArquivosMGR( aEmpFil as array )
+	default aEmpFil := { "01", "01" }
+
+	PREPARE ENVIRONMENT EMPRESA aEmpFil[ 1 ] FILIAL aEmpFil[ 2 ]
+	setModulo( "SIGAFAT", "FAT" )
+
+	if lockByName( MGR_LOCK_BUSCA, .F., .F. )
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " ambiente preparado - Empresa " + aEmpFil[ 1 ] + " / Filial " + aEmpFil[ 2 ] )
+
+		u_buscaArquivosMGR()
+
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " encerrando - Empresa " + aEmpFil[ 1 ] + " / Filial " + aEmpFil[ 2 ] )
+
+		unLockByName( MGR_LOCK_BUSCA, .F., .F. )
+	else
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " rotina já está em execução - Empresa " + aEmpFil[ 1 ] + " / Filial " + aEmpFil[ 2 ] )
+	endif
+
+	RESET ENVIRONMENT
+
+	DelClassIntf()
+return
+
+/*/{Protheus.doc} buscaArquivosMGR
+	Etapa 1: lista os arquivos disponíveis na MGRNET (GetFileInfo), baixa cada um (GetFile),
+	grava na ZZ0 com status Pendente e, só depois da gravação confirmada, marca o arquivo
+	como lido na MGRNET (SetDocRead) - REQ-002 a REQ-004.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function buscaArquivosMGR()
+	local aAreaX		:= fwGetArea()		as array
+	local oApi			:= nil				as object
+	local aArquivos		:= {}				as array
+	local jInfo			:= nil
+	local cGui			:= ""				as character
+	local nI			:= 0				as numeric
+	local nListados		:= 0				as numeric
+	local aTotais		:= { 0, 0, 0, 0 }	as array // baixados, gravados, confirmados, erros
+
+	conout( "[buscaArquivosMGR] " + fwTimeStamp() + " início - Empresa " + cEmpAnt + " / Filial " + cFilAnt )
+
+	oApi := ApiMGR():new()
+
+	if !oApi:credenciaisOk()
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " parâmetros GK_MGRUSR, GK_MGRPSW ou GK_MGRVER não preenchidos. Execução encerrada." )
+		freeObj( oApi )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	if !oApi:getFileInfo()
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " falha no GetFileInfo: " + oApi:getError() )
+		freeObj( oApi )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	aArquivos := oApi:getBody()
+	nListados := len( aArquivos )
+
+	if nListados == 0
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " nenhum arquivo disponível na MGRNET" )
+		freeObj( oApi )
+		fwRestArea( aAreaX )
+		return
+	endif
+
+	for nI := 1 to nListados
+		cGui := ""
+
+		TRY
+			jInfo	:= aArquivos[ nI ]
+			cGui	:= allTrim( cValToChar( jInfo[ "gui" ] ) )
+
+			processaArquivo( oApi, jInfo, nI, aTotais )
+		CATCH oError
+			aTotais[ TOT_ERROS ]++
+			errorHandling( oError, cGui )
+		ENDTRY
+	next nI
+
+	conout( "[buscaArquivosMGR] " + fwTimeStamp() + " fim - listados: " + cValToChar( nListados ) + ;
+			", baixados: " + cValToChar( aTotais[ TOT_BAIXADOS ] ) + ", gravados: " + cValToChar( aTotais[ TOT_GRAVADOS ] ) + ;
+			", confirmados: " + cValToChar( aTotais[ TOT_CONFIRMADOS ] ) + ", com erro: " + cValToChar( aTotais[ TOT_ERROS ] ) )
+
+	freeObj( oApi )
+	fwRestArea( aAreaX )
+return
+
+/*/{Protheus.doc} processaArquivo
+	Processa um arquivo do GetFileInfo: recuperação do SetDocRead (3a), GetFile (3b),
+	gravação confirmada na ZZ0 (3c) e SetDocRead (3d) - TASK-017.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param oApi, object, instância de ApiMGR
+	@param jInfo, json, item do GetFileInfo
+	@param nItem, numeric, posição do item no GetFileInfo
+	@param aTotais, array, totais da execução (atualizado por referência)
+/*/
+static function processaArquivo( oApi as object, jInfo as json, nItem as numeric, aTotais as array )
+	local cGui		:= allTrim( cValToChar( jInfo[ "gui" ] ) )			as character
+	local cArquivo	:= allTrim( cValToChar( jInfo[ "filename" ] ) )		as character
+	local cId		:= ""												as character
+	local nRecno	:= 0												as numeric
+
+	if empty( cGui ) .or. cGui == "NIL"
+		aTotais[ TOT_ERROS ]++
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " item " + cValToChar( nItem ) + " do GetFileInfo sem GUI: ignorado" )
+		return
+	endif
+
+	// (3a) GUI já gravado: recupera o caso "gravação OK + SetDocRead falhou" (REQ-004)
+	nRecno := TabelaZZ0MGR():existeGui( cGui )
+
+	if nRecno > 0
+		if oApi:setDocRead( cGui )
+			aTotais[ TOT_CONFIRMADOS ]++
+			conout( "[buscaArquivosMGR] " + fwTimeStamp() + " GUI " + cGui + " (" + cArquivo + ") já existia na ZZ0: SetDocRead confirmado" )
+		else
+			aTotais[ TOT_ERROS ]++
+			conout( "[buscaArquivosMGR] " + fwTimeStamp() + " GUI " + cGui + " (" + cArquivo + ") já existia na ZZ0: falha no SetDocRead - " + oApi:getError() )
+		endif
+		return
+	endif
+
+	// (3b) Download (REQ-003 a e b)
+	if !oApi:getFile( cGui )
+		aTotais[ TOT_ERROS ]++
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " GUI " + cGui + " (" + cArquivo + ") falha no GetFile: " + oApi:getError() + ". Arquivo continua pendente na MGRNET." )
+		return
+	endif
+
+	aTotais[ TOT_BAIXADOS ]++
+
+	// (3c) Gravação confirmada na ZZ0 (REQ-003 c)
+	cId := TabelaZZ0MGR():incluiArquivo( jInfo, oApi:getBody() )
+
+	if empty( cId )
+		aTotais[ TOT_ERROS ]++
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " GUI " + cGui + " (" + cArquivo + ") falha na gravação da ZZ0. SetDocRead não chamado." )
+		return
+	endif
+
+	aTotais[ TOT_GRAVADOS ]++
+	conout( "[buscaArquivosMGR] " + fwTimeStamp() + " GUI " + cGui + " (" + cArquivo + ", " + cValToChar( jInfo[ "size" ] ) + " bytes) gravado na ZZ0 com ID " + cId )
+
+	// (3d) Confirma a leitura na MGRNET; em falha, o passo 3a recupera na próxima execução
+	if oApi:setDocRead( cGui )
+		aTotais[ TOT_CONFIRMADOS ]++
+	else
+		aTotais[ TOT_ERROS ]++
+		conout( "[buscaArquivosMGR] " + fwTimeStamp() + " GUI " + cGui + " (" + cArquivo + ") falha no SetDocRead: " + oApi:getError() + ". Será confirmado na próxima execução." )
+	endif
+return
+
+/*/{Protheus.doc} errorHandling
+	Grava a pilha do erro em arquivo no diretório GK_MGRLOG (TASK-018).
+	Não grava credenciais.
+	@type function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+	@param oError, object, objeto do erro capturado no CATCH
+	@param cGui, character, GUI do arquivo em processamento
+/*/
+static function errorHandling( oError as object, cGui as character )
+	u_logErroMGR( "buscaArquivosMGR", oError:ERRORSTACK, "GUI " + allTrim( cGui ) )
+return

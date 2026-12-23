@@ -1,0 +1,18 @@
+#include "totvs.ch"
+#include "protheus.ch"
+#include "tlpp-core.th"
+
+/*/{Protheus.doc} MA410MNU
+	Ponto de entrada do menu da MATA410 (MenuDef), com o aRotina private em uso.
+	Integração MGRNET: acrescenta a opção Histórico de alterações em Outras Ações (REQ-022).
+	A regra fica em custom.evog.mgr.historicoPedido.tlpp.
+	@type user function
+	@version 1.0
+	@author Geeker Company
+	@since 23/12/2026
+/*/
+user function MA410MNU()
+	if findFunction( "U_MENUHISTORICOMGR" )
+		U_menuHistoricoMGR()
+	endif
+return
